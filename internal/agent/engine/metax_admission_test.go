@@ -32,20 +32,33 @@ func (d *metaxAdmissionDriver) Run(context.Context, runtime.WorkloadSpec) (strin
 	return "unexpected", nil
 }
 
+// MetaX requires an explicitly chosen card and runs on Docker only: a launch
+// that names no card, and a node whose runtime the definition does not list,
+// are both refused before any image work.
 func TestMetaXNewAndRepeatedLaunchAreRefusedBeforeImageWork(t *testing.T) {
-	driver := &metaxAdmissionDriver{headlessTestDriver: &headlessTestDriver{name: "docker"}}
-	var reports []proto.InstanceStatus
-	e := NewWithProber(driver, func(st proto.InstanceStatus) { reports = append(reports, st) }, nil, t.TempDir(), &gpu.MetaXProber{})
-	// A legacy desired state has no requested-feature snapshot.
-	spec := proto.InstanceDesiredState{UUID: "metax-new", Image: "example.invalid/never-pull"}
-	for range 2 {
-		e.startOrAdoptEpoch(context.Background(), spec, 0)
-	}
-	if len(reports) != 2 || reports[0].State != proto.InstFailed || reports[1].State != proto.InstFailed {
-		t.Fatalf("reports=%+v", reports)
-	}
-	if driver.imageCalls != 0 || driver.pullCalls != 0 || driver.prepareCalls != 0 || driver.runCalls != 0 {
-		t.Fatalf("image=%d pull=%d prepare=%d run=%d", driver.imageCalls, driver.pullCalls, driver.prepareCalls, driver.runCalls)
+	for _, tc := range []struct {
+		name   string
+		driver string
+	}{
+		{"no card chosen", "docker"},
+		{"a runtime the definition does not list", "nerdctl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver := &metaxAdmissionDriver{headlessTestDriver: &headlessTestDriver{name: tc.driver}}
+			var reports []proto.InstanceStatus
+			e := NewWithProber(driver, func(st proto.InstanceStatus) { reports = append(reports, st) }, nil, t.TempDir(), &gpu.MetaXProber{})
+			// A legacy desired state has no requested-feature snapshot.
+			spec := proto.InstanceDesiredState{UUID: "metax-new", Image: "example.invalid/never-pull"}
+			for range 2 {
+				e.startOrAdoptEpoch(context.Background(), spec, 0)
+			}
+			if len(reports) != 2 || reports[0].State != proto.InstFailed || reports[1].State != proto.InstFailed {
+				t.Fatalf("reports=%+v", reports)
+			}
+			if driver.imageCalls != 0 || driver.pullCalls != 0 || driver.prepareCalls != 0 || driver.runCalls != 0 {
+				t.Fatalf("image=%d pull=%d prepare=%d run=%d", driver.imageCalls, driver.pullCalls, driver.prepareCalls, driver.runCalls)
+			}
+		})
 	}
 }
 

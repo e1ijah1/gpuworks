@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -36,6 +37,12 @@ type MetaXProber struct {
 	run      metaxCommandRunner
 	lookPath func(string) (string, error)
 	readFile func(string) ([]byte, error)
+
+	// stat and readDir read the host's device nodes and sysfs directories;
+	// nil means the host's own file system. A test sets them to describe its
+	// fixture.
+	stat    func(string) (os.FileInfo, error)
+	readDir func(string) ([]os.DirEntry, error)
 
 	// hostRoot is where the host's /sys is read for the PCI roster; empty
 	// means "/". A test sets it so the roster describes its fixture rather
@@ -96,6 +103,24 @@ func (p *MetaXProber) read(path string) ([]byte, error) {
 		return p.readFile(path)
 	}
 	return readTool(path)
+}
+
+// inspect stats a device node where the probe runs, without following a
+// final symbolic link: a grant must not be pointed at another card's device
+// through a link.
+func (p *MetaXProber) inspect(path string) (os.FileInfo, error) {
+	if p.stat != nil {
+		return p.stat(path)
+	}
+	return lstatTool(path)
+}
+
+// listDir lists a sysfs directory where the probe runs.
+func (p *MetaXProber) listDir(path string) ([]os.DirEntry, error) {
+	if p.readDir != nil {
+		return p.readDir(path)
+	}
+	return readDirTool(path)
 }
 
 // Available asks the driver for its listing. Looking the binary up is not
