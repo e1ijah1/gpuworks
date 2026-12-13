@@ -1,0 +1,7 @@
+{
+  "image_ref": "cr.metax-tech.com/public-ai-release/maca/vllm-metax@sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb",
+  "manifest_digest": "sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb",
+  "config_digest": "sha256:02c5c0f75a150691b600967bcffae26cc19cbf481cc0e226611b23898e7436b5",
+  "architecture": "amd64",
+  "interpreter": "/opt/conda/bin/python"
+}
