@@ -83,7 +83,8 @@ func (s *Store) SetCardScheduling(nodeUUID, ident string, to CardScheduling) (*G
 // (unless they already have), or make it schedulable (when they stopped it,
 // or the platform's verdict keeps work off it) unless a card holder holds
 // it. The server answers this so a client never works it out (frontend
-// makes no business decisions).
+// makes no business decisions). A reader that holds the node asks
+// Node.CardSchedulingActions, which also accounts for the host's runtime.
 func (g GPU) SchedulingActions() []string {
 	if !accelerator.CardUsable(g.Ownership) {
 		return nil
@@ -96,4 +97,22 @@ func (g GPU) SchedulingActions() []string {
 		actions = append(actions, string(CardSchedulingSchedulable))
 	}
 	return actions
+}
+
+// CardSchedulingActions are SchedulingActions for one card of this node:
+// the same list without an offer to make the card schedulable when this
+// node's runtime does not carry it, since enabling it could not place work
+// there.
+func (n *Node) CardSchedulingActions(g GPU) []string {
+	actions := g.SchedulingActions()
+	if n.CardRuntimeRefusal(g) == nil {
+		return actions
+	}
+	var kept []string
+	for _, action := range actions {
+		if action != string(CardSchedulingSchedulable) {
+			kept = append(kept, action)
+		}
+	}
+	return kept
 }

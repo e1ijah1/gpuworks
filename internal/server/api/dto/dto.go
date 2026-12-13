@@ -49,6 +49,13 @@ type GPU struct {
 	// server decided it. A client reads it rather than deriving its own
 	// rule from the fields that explain why.
 	Schedulable bool `json:"schedulable"`
+	// RuntimeRefusal is why the node's runtime does not carry this card,
+	// when that is what keeps it from taking work: the vendor lists no
+	// runtime the node reports (runtime_unsupported), or the node has
+	// reported none and the vendor needs a particular host
+	// (runtime_unreported). The card itself is healthy and no decision
+	// about the card changes this.
+	RuntimeRefusal *ScheduleReason `json:"runtime_refusal,omitempty"`
 	// ForeignProcesses are compute processes on this card that none of the
 	// platform's instances account for, so it is not offered for work
 	// while they run.

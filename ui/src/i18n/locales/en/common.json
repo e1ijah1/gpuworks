@@ -1650,6 +1650,10 @@
       "degraded": "Available for use; scheduling prefers other healthy accelerators.",
       "stopped": "Scheduling is stopped."
     },
+    "runtimeRefusal": {
+      "unsupported": "{{vendor}} requires {{required}}; this node reports {{actual}}.",
+      "unreported": "{{vendor}} requires {{required}}; this node has not reported all required runtime facts."
+    },
     "foreignUse": {
       "label": "In use outside the platform",
       "detail": "Processes the platform did not start are using this card, so no replica is placed on it while they run:\n{{processes}}"

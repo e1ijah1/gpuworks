@@ -2052,7 +2052,7 @@ A queued run's target is checked again at admission. When its deployment, measur
 
 | Method | Path | Description | Authentication |
 |---|---|---|---|
-| GET | `/api/v1/gpus` | Cluster GPU inventory and latest metrics, from a snapshot at most 20 seconds old; after an instance, deployment or node change (a card's health, a stopped card, a node going on or offline) it is rebuilt once the 2-second refresh floor has passed. Supports `page`/`page_size`, `q`, `node`, `vendor`, and `model`. `allocation_state` is `available/partial/allocated/unusable/unknown`, distinct from health level. `q` matches substrings of node names/UUIDs, GPU model names, GPU UUIDs, and PCIe addresses; the other filters accept comma-separated values. For `unusable` reasons, see `schedulable/health_status/ownership/foreign_processes`. `sort` is `node/model/vendor/allocation_state/occupants/utilization/memory/temperature/power/fan/bdf/numa`; paginated results include the full `overview` and `facets`. See [GPU Filters and Allocation States](#gpu-筛选与分配状态) | JWT |
+| GET | `/api/v1/gpus` | Cluster GPU inventory and latest metrics, from a snapshot at most 20 seconds old; after an instance, deployment or node change (a card's health, a stopped card, a node going on or offline) it is rebuilt once the 2-second refresh floor has passed. Supports `page`/`page_size`, `q`, `node`, `vendor`, and `model`. `allocation_state` is `available/partial/allocated/unusable/unknown`, distinct from health level. `q` matches substrings of node names/UUIDs, GPU model names, GPU UUIDs, and PCIe addresses; the other filters accept comma-separated values. For `unusable` reasons, see `schedulable/health_status/ownership/foreign_processes/runtime_refusal`. `sort` is `node/model/vendor/allocation_state/occupants/utilization/memory/temperature/power/fan/bdf/numa`; paginated results include the full `overview` and `facets`. See [GPU Filters and Allocation States](#gpu-筛选与分配状态) | JWT |
 | GET | `/api/v1/dgpus` | dGPU instance inventory | JWT |
 
 ### GPU Filters and Allocation States
@@ -2067,7 +2067,7 @@ Without pagination parameters, all results are returned. With `page` or `page_si
 `allocation_state` indicates a GPU's allocation state and must not be treated as a health level:
 
 - `available`, `partial`, `allocated`: distinguished by occupancy.
-- `unusable`: accepts no tasks at all; see the GPU's `schedulable`, `health_status`, `ownership`, and `foreign_processes` for reasons.
+- `unusable`: accepts no tasks at all; see the GPU's `schedulable`, `health_status`, `ownership`, `foreign_processes`, and `runtime_refusal` for reasons.
 - `unknown`: the node is offline, and readings are from its last report. `available_bytes` is 0, and the GPU is excluded from the allocatable count. Existing allocations and hardware health information are retained.
 
 Memory is booked as `allocated_bytes` (held by awake instances), `sleeping_bytes` (the residue sleeping instances keep), `foreign_bytes` (the memory of processes outside the platform that is counted; 0 when their memory is not known) and `available_bytes` (still allocatable). When the four add up to less than `memory_total_bytes`, the difference is memory withheld for another reason: on a card of an online node it is the headroom kept beside processes outside the platform (the deployment policy's `foreign_headroom_pct` and `foreign_headroom_min_bytes`; no difference when both are 0), and the whole card when the outside processes' memory is not known or the node is offline.
@@ -3503,9 +3503,9 @@ An unknown `target_vendor` on `/api/v1/engines` returns 400. If custom-command f
 
 <!-- translation-source-sha256: efbf359534454e5c8e63e27ba2370d065ca45bad59ef32e6e41a2c20831aef1e ### Benchmark conflicts and the queue -->
 
-<!-- translation-source-sha256: ecb6a1c6841684be7b5314d1fce4a0d700ecba4806a10f86a4bdc041fac42253 ## Profiles / GPUs (Estimation Calibration and GPU Inventory) -->
+<!-- translation-source-sha256: 75bd0821056095dc8ac1872a2abeb3ff27c935361ea11a2c578248d4b6092680 ## Profiles / GPUs (Estimation Calibration and GPU Inventory) -->
 
-<!-- translation-source-sha256: 8b6ffd2276631c3b7fd5394a404f9e78f11a9def77a00e19cf643435700e77c5 ### GPU Filters and Allocation States -->
+<!-- translation-source-sha256: 48628a718c9db673cc48d8f9bbe797dd13b5746efd64a3a4922d3646e8d02357 ### GPU Filters and Allocation States -->
 
 <!-- translation-source-sha256: b4dc52b015553f925e0f7f1675b1373ebdad131f022a17361e56f2bc72978e9b ## API Keys (Gateway Keys) -->
 

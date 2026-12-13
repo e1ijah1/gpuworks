@@ -254,8 +254,13 @@ func (in Input) Evaluate(st *store.Store) Output {
 		// A card that is busy or unhealthy now is a reason to wait, not to
 		// refuse; so is a disk that is full now.
 		for i := range snap.GPUs {
-			snap.GPUs[i].AllocatedBytes, snap.GPUs[i].SleepingBytes, snap.GPUs[i].Schedulable = 0, 0, true
+			snap.GPUs[i].AllocatedBytes, snap.GPUs[i].SleepingBytes = 0, 0
 			snap.GPUs[i].WholeGPUAllocated, snap.GPUs[i].ForeignBytes = false, 0
+			// A node whose runtime does not carry the card is not a
+			// reason to wait: the card stays refused.
+			if snap.GPUs[i].RuntimeRefusal == nil {
+				snap.GPUs[i].Schedulable = true
+			}
 		}
 		diskNeedBytes, runtimeImageBytes = 0, 0
 		managedDirs = managedDirNeed{}
@@ -275,6 +280,10 @@ func (in Input) Evaluate(st *store.Store) Output {
 			candidates.GPUs = append(candidates.GPUs, scheduler.GPU{Index: gpu.Index})
 		}
 	}
+	// Target preflight constrains the plan, while candidates deliberately keep
+	// the full card list so a user can see alternatives to an explicit choice.
+	// Runtime refusals remain visible there through GPU.RuntimeRefusal and the
+	// scheduler's per-card refusal reason.
 	if NeedsTargetPreflight(in.Node) {
 		if refusal := constrainTargetGPUs(in, &snap); refusal != nil {
 			out.Result = scheduler.Result{OK: false, Message: *refusal, Explain: scheduler.Explain{Filters: []scheduler.Reason{*refusal}}}
@@ -547,7 +556,7 @@ func selectedGPUCapacity(node *store.Node, plan *scheduler.Plan) int64 {
 		// The scheduler's pick is the verdict: a card it chose for a
 		// partition may be one shared with processes outside the platform,
 		// which takes no whole-card work.
-		if (len(selected) > 0 && !selected[gpu.Index]) || (len(selected) == 0 && !gpu.CanTakeWork()) {
+		if (len(selected) > 0 && !selected[gpu.Index]) || (len(selected) == 0 && !node.CardTakesWork(gpu)) {
 			continue
 		}
 		if len(selected) > 0 {
@@ -580,7 +589,7 @@ func nodeGPUProfile(node *store.Node) (string, string, string, float64) {
 	}
 	g := owned[0]
 	for _, gpu := range owned {
-		if gpu.CanTakeWork() {
+		if node.CardTakesWork(gpu) {
 			g = gpu
 			break
 		}

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type CardScheduling, type GPU, type Node } from "../../api";
 import { apiErrorText, productMessageText } from "../../apiError";
-
+import { gpuRuntimeRefusalText } from "../../components/GPUHealth";
 // CardSchedulingTag marks a card an operator took out of scheduling, one an
 // extension holds out of it, or one they let work onto although the platform
 // judged it unusable; a card left to the platform shows nothing here (its
@@ -44,7 +44,11 @@ export function CardSchedulingControl({ node, gpu, onUpdated }: { node: Node; gp
   const heldOutside = !!gpu.foreign_processes?.length;
   const state = gpu.scheduling_stopped ? "stopped" : gpu.scheduling_allowed && !gpu.scheduling_hold ? "allowed" : gpu.schedulable ? "schedulable" : heldOutside ? "heldOutside" : "blocked";
   // A card an extension holds says why, in the extension's own words.
-  const text = !gpu.scheduling_stopped && gpu.scheduling_hold ? productMessageText(tCommon, gpu.scheduling_hold) : t(`cardScheduling.state.${state}`);
+  const text = !gpu.scheduling_stopped && gpu.scheduling_hold
+    ? productMessageText(tCommon, gpu.scheduling_hold)
+    : gpu.runtime_refusal
+      ? gpuRuntimeRefusalText(tCommon, gpu.runtime_refusal)
+      : t(`cardScheduling.state.${state}`);
   return (
     <Space size={8} wrap>
       <Typography.Text>{text}</Typography.Text>

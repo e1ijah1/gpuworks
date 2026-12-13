@@ -99,10 +99,18 @@ type PhysicalGPU struct {
 	NUMANode              int                         `json:"numa_node"`
 	PartitionCapabilities []proto.PartitionCapability `json:"partition_capabilities,omitempty"`
 	// Schedulable is whether work may be placed on this card, as the
-	// server decided it (accelerator.CardSchedulable). A client reads it
+	// server decided it (store.Node.CardTakesWork). A client reads it
 	// rather than deriving one of its own from the fields below, which
 	// explain why rather than whether.
 	Schedulable bool `json:"schedulable"`
+	// RuntimeRefusal is why the node's runtime does not carry this card,
+	// when that is what keeps it from taking work: the vendor lists no
+	// runtime the node reports (runtime_unsupported), or the node has
+	// reported none and the vendor needs a particular host
+	// (runtime_unreported). The card itself is healthy and no decision
+	// about the card changes this, so a client shows it instead of reading
+	// a fault into the card or offering to enable scheduling on it.
+	RuntimeRefusal *ScheduleReason `json:"runtime_refusal,omitempty"`
 	// Ownership is empty for a card this node may use, otherwise why not
 	// (accelerator.Card*). It is one of the reasons Schedulable can be
 	// false, and the client shows it instead of a health verdict: a card
@@ -141,11 +149,13 @@ type PhysicalGPU struct {
 	// AllocationState is what is being asked of this card right now:
 	// unknown when its node is not connected and every reading is as the
 	// last report left it; unusable when it takes no work at all (its
-	// health, its ownership, or a process outside the platform); otherwise
-	// how much of it is taken — available, partial or allocated.
+	// health, its ownership, a process outside the platform, or a runtime
+	// that does not carry it); otherwise how much of it is taken —
+	// available, partial or allocated.
 	//
 	// Why a card is unusable is in Schedulable's neighbours — HealthStatus,
-	// Ownership and ForeignProcesses — rather than in this one word. There
+	// Ownership, ForeignProcesses and RuntimeRefusal — rather than in this
+	// one word. There
 	// used to be a second column, work_state, saying normal/abnormal/
 	// unknown; it answered this same question from the same verdict and
 	// the two could only ever agree.
