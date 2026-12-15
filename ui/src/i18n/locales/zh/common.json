@@ -1650,10 +1650,6 @@
       "degraded": "可正常使用；调度时优先选择其他健康的加速卡。",
       "stopped": "已停止调度。"
     },
-    "runtimeRefusal": {
-      "unsupported": "{{vendor}} 需要 {{required}}；此节点报告 {{actual}}。",
-      "unreported": "{{vendor}} 需要 {{required}}；此节点尚未上报完整的运行时信息。"
-    },
     "foreignUse": {
       "label": "被平台外的进程占用",
       "detail": "有不是平台启动的进程正在使用这张卡，因此它们运行期间不会在这张卡上放副本：\n{{processes}}"
