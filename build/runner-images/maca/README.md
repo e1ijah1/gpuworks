@@ -23,8 +23,9 @@ config `sha256:02c5c0f75a150691b600967bcffae26cc19cbf481cc0e226611b23898e7436b5`
 - `PATH` does not list `/opt/conda/bin`, and the system `python3` (3.12) carries no
   vllm metadata, so `shared/assert_requires.sh` fails with
   `engine: no dist metadata for vllm` unless that directory comes first. The
-  recipe prepends it for the manifest writer and the gate only; the image's own
-  `PATH` is left as it is, and templates keep using the absolute entrypoint.
+  recipe puts `/opt/conda/bin` first in the image's `PATH`, so the manifest
+  writer, the build-time gate and `verify.sh` all resolve the conda interpreter;
+  templates keep using the absolute entrypoint.
 - No card selection variable is set — neither `MACA_VISIBLE_DEVICES` nor
   `CUDA_VISIBLE_DEVICES` — so the agent's device grant is the only thing that
   selects cards.

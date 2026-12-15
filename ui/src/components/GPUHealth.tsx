@@ -80,26 +80,26 @@ export function gpuHealthStatus(gpu: Pick<GPUHealthFacts, "health_status" | "own
  * structured params stay intact for future translations.
  */
 export function gpuRuntimeRefusalText(t: TFunction, refusal?: ScheduleMessage): string {
-	if (!refusal) return "";
-	const params = refusal.params ?? {};
-	const os = typeof params.os === "string" ? params.os : "";
-	const arch = typeof params.arch === "string" ? params.arch : "";
-	const runtime = typeof params.runtime === "string" ? params.runtime : "";
-	const actual = [os && arch ? `${os}/${arch}` : os || arch, runtime].filter(Boolean).join(" · ");
-	const key = refusal.code === "runtime_unreported" ? "runtimeRefusal.unreported" : "runtimeRefusal.unsupported";
-	return t(key, { ns: "gpuHealth", ...params, required: hostRequirement(params), actual });
+  if (!refusal) return "";
+  const params = refusal.params ?? {};
+  const os = typeof params.os === "string" ? params.os : "";
+  const arch = typeof params.arch === "string" ? params.arch : "";
+  const runtime = typeof params.runtime === "string" ? params.runtime : "";
+  const actual = [os && arch ? `${os}/${arch}` : os || arch, runtime].filter(Boolean).join(" · ");
+  const key = refusal.code === "runtime_unreported" ? "runtimeRefusal.unreported" : "runtimeRefusal.unsupported";
+  return t(key, { ns: "gpuHealth", ...params, required: hostRequirement(params), actual });
 }
 
 export function gpuStateReason(t: TFunction, gpu: GPUHealthFacts & Partial<Pick<GPU, "index">>): string {
-	const status = gpuHealthStatus(gpu);
-	if (status !== "OK") return gpuHealthLabel(t, status, gpu.health_code);
-	if (gpu.ownership) return t(`gpuHealth.ownership.${gpu.ownership}`);
-	if (gpu.foreign_processes?.length) return t("gpuHealth.foreignUse.label");
-	// Nothing wrong with the card, and still nothing to put on it.
-	if ((gpu.index ?? 0) < 0) return t("gpuHealth.noDeviceIndex");
-	if (gpu.runtime_refusal) return gpuRuntimeRefusalText(t, gpu.runtime_refusal);
-	if (gpu.schedulable === false) return t("gpuHealth.schedulable.stopped");
-	return "";
+  const status = gpuHealthStatus(gpu);
+  if (status !== "OK") return gpuHealthLabel(t, status, gpu.health_code);
+  if (gpu.ownership) return t(`gpuHealth.ownership.${gpu.ownership}`);
+  if (gpu.foreign_processes?.length) return t("gpuHealth.foreignUse.label");
+  // Nothing wrong with the card, and still nothing to put on it.
+  if ((gpu.index ?? 0) < 0) return t("gpuHealth.noDeviceIndex");
+  if (gpu.runtime_refusal) return gpuRuntimeRefusalText(t, gpu.runtime_refusal);
+  if (gpu.schedulable === false) return t("gpuHealth.schedulable.stopped");
+  return "";
 }
 
 function findingText(t: TFunction, code: string, field: "label" | "summary" | "action"): string {
@@ -243,9 +243,26 @@ export function GPUHealthSummary({ status, code, takesWork, runtimeRefusal, with
   const known = !!code && knownCodes.has(code);
   const impact = takesWork === false || status === "Error" ? "stopped" : status === "Warning" ? "degraded" : "ok";
   const action = known ? findingText(t, code, "action") : "";
+  const refusal = runtimeRefusal ? gpuRuntimeRefusalText(t, runtimeRefusal) : "";
+  // A card's own fault explains its level; a runtime refusal is about the
+  // host's admission contract. When both are present, keep the fault as the
+  // summary and state the refusal as a supplementary fact, as gpuStateReason
+  // already prioritizes health over runtime refusal.
+  const summary = status === "OK" && refusal && !known
+    ? refusal
+    : known ? findingText(t, code, "summary") : t("gpuHealth.unknownSummary");
+  const supplement = refusal && summary !== refusal ? refusal : "";
   return (
     <>
-      <Typography.Text>{runtimeRefusal ? gpuRuntimeRefusalText(t, runtimeRefusal) : known ? findingText(t, code, "summary") : t("gpuHealth.unknownSummary")}</Typography.Text>
+      <Typography.Text>
+        <span>{summary}</span>
+        {supplement && (
+          <>
+            <br />
+            <span>{supplement}</span>
+          </>
+        )}
+      </Typography.Text>
       <Section title={t("gpuHealth.impact")}>
         <Typography.Text>{t(`gpuHealth.schedulable.${impact}`)}</Typography.Text>
       </Section>

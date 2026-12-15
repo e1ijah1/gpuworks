@@ -107,6 +107,9 @@ func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 	if spec.Weights.Quantization != "bf16" || spec.WeightBytes != 1519209873 {
 		t.Fatalf("weights = %+v %d, want the measured BF16 snapshot", spec.Weights, spec.WeightBytes)
 	}
+	if spec.DisplayNameZHCN != "MXC550 · BF16 · 1 卡" || spec.DisplayNameEN != "MXC550 · BF16 · 1 GPU" {
+		t.Fatalf("display names = %q / %q, want MXC550 · BF16 · 1 卡 / MXC550 · BF16 · 1 GPU", spec.DisplayNameZHCN, spec.DisplayNameEN)
+	}
 	// Which cards a container gets is the grant's: the spec states no card
 	// selection key, so nothing it carries is warned about or overridden.
 	for _, key := range []string{"MACA_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"} {
@@ -126,19 +129,20 @@ func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 	if !chat {
 		t.Fatalf("operations = %+v, want openai.chat", spec.API.Operations)
 	}
-	// One whole 64 GiB card, and nothing the container device view was not
-	// verified for.
-	resolved, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{Count: 1, MinMemoryGiB: 64, Vendor: accelerator.VendorMetaX})
+	// One whole 64 GiB card on one node, and nothing the container device
+	// view was not verified for.
+	resolved, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{Count: 1, NNodes: 1, MinMemoryGiB: 64, Vendor: accelerator.VendorMetaX})
 	if err != nil || resolved.Reason != "" {
 		t.Fatalf("resolver = %+v, err = %v", resolved, err)
 	}
 	for _, tc := range []struct {
 		count  int
+		nodes  int
 		memory float64
-	}{{0, 64}, {2, 64}, {4, 64}, {8, 64}, {1, 32}} {
-		rejected, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{Count: tc.count, MinMemoryGiB: tc.memory, Vendor: accelerator.VendorMetaX})
+	}{{0, 1, 64}, {2, 1, 64}, {4, 1, 64}, {8, 1, 64}, {1, 2, 64}, {1, 32, 64}} {
+		rejected, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{Count: tc.count, NNodes: tc.nodes, MinMemoryGiB: tc.memory, Vendor: accelerator.VendorMetaX})
 		if err != nil || rejected.Reason == "" {
-			t.Fatalf("accepted %d card(s) of %g GiB: %+v %v", tc.count, tc.memory, rejected, err)
+			t.Fatalf("accepted %d card(s) on %d node(s) of %g GiB: %+v %v", tc.count, tc.nodes, tc.memory, rejected, err)
 		}
 	}
 }

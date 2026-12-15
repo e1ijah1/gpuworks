@@ -16,8 +16,8 @@ input_modalities:
 - text
 specs:
 - name: bf16-vllm-metax-mxc550
-  display_name_zh_cn: 沐曦 MXC550 单卡 · BF16
-  display_name_en: MetaX MXC550 single GPU · BF16
+  display_name_zh_cn: MXC550 · BF16 · 1 卡
+  display_name_en: MXC550 · BF16 · 1 GPU
   scenario: balanced
   engine: vllm
   image: cr.metax-tech.com/public-ai-release/maca/vllm-metax@sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb
@@ -42,7 +42,7 @@ specs:
     resolver: |
       def resolve(gpu):
           if gpu.min_memory_gib < 60: return reject("requires 64 GiB MXC550 cards")
-          if gpu.count != 1: return reject("this profile requires one whole MXC550 GPU")
+          if gpu.count != 1 or gpu.nnodes != 1: return reject("this profile requires one whole MXC550 GPU on one node")
           return {}
   api:
     health_endpoint: /health

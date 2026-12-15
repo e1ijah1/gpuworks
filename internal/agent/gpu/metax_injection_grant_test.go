@@ -77,10 +77,10 @@ func newMetaXGrantFixture() *metaxGrantFixture {
 	return &metaxGrantFixture{
 		list: metaxGrantList,
 		files: map[string]string{
-			"/sys/bus/pci/devices/0000:0f:00.0/vendor":                  "0x9999\n",
-			"/sys/bus/pci/devices/0000:0f:00.0/drm/renderD128/dev":      "226:128\n",
-			"/sys/bus/pci/devices/0000:5a:00.0/vendor":                  "0x9999\n",
-			"/sys/bus/pci/devices/0000:5a:00.0/drm/renderD131/dev":      "226:131\n",
+			"/sys/bus/pci/devices/0000:0f:00.0/vendor":             "0x9999\n",
+			"/sys/bus/pci/devices/0000:0f:00.0/drm/renderD128/dev": "226:128\n",
+			"/sys/bus/pci/devices/0000:5a:00.0/vendor":             "0x9999\n",
+			"/sys/bus/pci/devices/0000:5a:00.0/drm/renderD131/dev": "226:131\n",
 		},
 		dirs: map[string][]os.DirEntry{
 			"/sys/bus/pci/devices/0000:0f:00.0/drm": {metaxFakeEntry{"card1"}, metaxFakeEntry{"renderD128"}},
@@ -189,6 +189,61 @@ func TestMetaXGrantsTheSelectedCardOnly(t *testing.T) {
 	}
 	if len(got.Grant.OffEnv) != 0 {
 		t.Fatalf("off values = %+v, want none: MetaX declares no device switch", got.Grant.OffEnv)
+	}
+}
+
+// A bad card the scheduler did not select must not block a healthy card's
+// grant. The unhealthy card's device nodes that can still be read are replaced
+// among the workload's mappings, but its sysfs or device errors are ignored.
+func TestMetaXBadCardDoesNotBlockAHealthyGrant(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(*metaxGrantFixture)
+		// replaced lists the unselected card's nodes that are still collected.
+		replaced []string
+	}{
+		{
+			name: "unselected card's vendor cannot be verified",
+			prepare: func(f *metaxGrantFixture) {
+				delete(f.files, "/sys/bus/pci/devices/0000:0f:00.0/vendor")
+			},
+			replaced: []string{"/dev/dri/renderD128", "/dev/dri/card1"},
+		},
+		{
+			name: "unselected card's render device mapping is broken",
+			prepare: func(f *metaxGrantFixture) {
+				f.files["/sys/bus/pci/devices/0000:0f:00.0/drm/renderD128/dev"] = "226:999\n"
+			},
+			replaced: []string{"/dev/dri/renderD128", "/dev/dri/card1"},
+		},
+		{
+			name: "unselected card's DRM directory is missing",
+			prepare: func(f *metaxGrantFixture) {
+				// The fixture reports an undeclared directory as absent.
+				delete(f.dirs, "/sys/bus/pci/devices/0000:0f:00.0/drm")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newMetaXGrantFixture()
+			tc.prepare(fixture)
+			got := fixture.prober().RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget())
+			if got.UnsupportedReason != "" {
+				t.Fatalf("healthy card refused because of an unselected bad card: %s", got.UnsupportedReason)
+			}
+			if len(got.Grant.Devices) != 2 || got.Grant.Devices[1].Path != "/dev/dri/renderD131" {
+				t.Fatalf("devices = %+v, want the healthy card's render node", got.Grant.Devices)
+			}
+			replaced := map[string]bool{}
+			for _, path := range got.Grant.Replaces.Devices {
+				replaced[path] = true
+			}
+			for _, path := range append([]string{"/dev/mxcd", "/dev/dri/renderD131", "/dev/dri/card4"}, tc.replaced...) {
+				if !replaced[path] {
+					t.Fatalf("replaced = %v, want %s among them", got.Grant.Replaces.Devices, path)
+				}
+			}
+		})
 	}
 }
 

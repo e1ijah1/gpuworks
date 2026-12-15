@@ -1,12 +1,15 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 // A card takes work only where the node's runtime carries its vendor: the
@@ -74,9 +77,63 @@ func TestAnOperatorsAllowDoesNotReachTheHostsRuntime(t *testing.T) {
 	if got := fmt.Sprint(nerdctl.CardSchedulingActions(stopped)); got != "[]" {
 		t.Fatalf("actions on a runtime that does not carry the card = %s, want none", got)
 	}
+	healthy := GPU{Index: 0, Vendor: "metax", Name: "MXC550"}
+	if got := fmt.Sprint(healthy.SchedulingActions()); got != "[stopped]" {
+		t.Fatalf("a healthy card's own actions = %s, want the offer to stop it", got)
+	}
+	if got := fmt.Sprint(nerdctl.CardSchedulingActions(healthy)); got != "[]" {
+		t.Fatalf("actions on a runtime that does not carry a healthy card = %s, want none", got)
+	}
 	docker := Node{OS: "linux", Arch: "amd64", RuntimeDriver: "docker"}
 	if got := fmt.Sprint(docker.CardSchedulingActions(stopped)); got != "[schedulable]" {
 		t.Fatalf("actions on docker = %s, want the offer", got)
+	}
+}
+
+// Enabling a card the node's runtime does not carry is refused at the write
+// boundary with the runtime refusal's product code, and leaves no operator
+// scheduling decision on the row.
+func TestEnablingACardItsRuntimeDoesNotCarryIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		code    string
+	}{
+		{"unsupported runtime", "nerdctl", proto.ErrorAcceleratorRuntimeUnsupported},
+		{"unreported runtime", "", proto.ErrorAcceleratorRuntimeUnreported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			uuid := "n-rt-" + tc.runtime
+			if _, err := s.RegisterNode(uuid, HashToken(uuid), uuid); err != nil {
+				t.Fatal(err)
+			}
+			ok := true
+			cards := []proto.GPUInfo{{Index: 0, UUID: "GPU-mx", Name: "MXC550", Vendor: "metax", PCIeBDF: "0000:0f:00.0", MemoryTotalBytes: 64 << 30, Healthy: true}}
+			if err := s.UpdateNodeStatus(uuid, proto.NodeStatus{GPUProbeOK: &ok, GPUs: cards, Sys: proto.SysInfo{OS: "linux", Arch: "amd64", RuntimeDriver: tc.runtime}}); err != nil {
+				t.Fatal(err)
+			}
+			ident := accelerator.CardIdent("GPU-mx", "0000:0f:00.0")
+			_, err := s.SetCardScheduling(uuid, ident, CardSchedulingSchedulable)
+			if !errors.Is(err, ErrCardRuntimeRefused) {
+				t.Fatalf("enable = %v, want ErrCardRuntimeRefused", err)
+			}
+			var product *messages.ProductError
+			if !errors.As(err, &product) || product.Code() != tc.code || product.Params()["vendor"] != "MetaX" {
+				t.Fatalf("refusal = %v (%+v), want code %s", err, product, tc.code)
+			}
+			card := cardOf(t, s, uuid, "0000:0f:00.0")
+			if card.SchedulingAllowedAt != nil || card.SchedulingStopped {
+				t.Fatalf("a refused enable wrote scheduling state: %+v", card)
+			}
+			node, err := s.NodeWithGPUs(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actions := node.CardSchedulingActions(card); len(actions) != 0 {
+				t.Fatalf("actions on a runtime-refused card = %v, want none", actions)
+			}
+		})
 	}
 }
 

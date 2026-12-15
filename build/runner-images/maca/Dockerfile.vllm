@@ -10,9 +10,10 @@
 # /opt/conda/bin/python, and the base's PATH does not list /opt/conda/bin: the
 # system python3 carries no vllm metadata, so the requires gate fails with
 # "engine: no dist metadata for vllm" unless that directory comes first
-# (measured 2026-12-13 on the pinned base in a GPU-less container). The manifest
-# writer and the gate therefore prepend it for the build step only. The image's
-# own PATH is left alone: templates reach the engine through the absolute
+# (measured 2026-12-13 on the pinned base in a GPU-less container). The recipe
+# persists /opt/conda/bin first in the image's PATH so the manifest writer, the
+# build-time gate and verify.sh (which runs inside the finished image) resolve
+# the same interpreter. Templates still reach the engine through the absolute
 # entrypoint /opt/conda/bin/vllm.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
@@ -23,9 +24,10 @@ ARG IMAGE_REVISION
 ARG REQUIRES="engine"
 COPY maca/write_manifest.py /opt/gpuworks/maca/write_manifest.py
 COPY shared/assert_requires.sh /opt/gpuworks/shared/assert_requires.sh
+ENV PATH="/opt/conda/bin:${PATH}"
 ENV GPUWORKS_EXPECT_ENGINE=vllm GPUWORKS_EXPECT_ENGINE_VERSION=${ENGINE_VERSION}
-RUN PATH="/opt/conda/bin:${PATH}" ENGINE=vllm python3 /opt/gpuworks/maca/write_manifest.py \
-    && PATH="/opt/conda/bin:${PATH}" ENGINE=vllm bash /opt/gpuworks/shared/assert_requires.sh
+RUN ENGINE=vllm python3 /opt/gpuworks/maca/write_manifest.py \
+    && ENGINE=vllm bash /opt/gpuworks/shared/assert_requires.sh
 LABEL org.opencontainers.image.title="gpuworks-runner" \
       org.opencontainers.image.vendor="gpuworks" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \

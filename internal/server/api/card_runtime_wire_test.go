@@ -48,7 +48,10 @@ func TestACardItsRuntimeDoesNotCarrySaysWhyOnTheWire(t *testing.T) {
 			t.Fatalf("health = %q, want OK: a card the runtime does not carry is not faulty", card.HealthStatus)
 		}
 		if slices.Contains(card.SchedulingActions, "schedulable") {
-			t.Fatalf("actions = %v, want no offer to enable scheduling on a card the runtime does not carry", card.SchedulingActions)
+			t.Fatalf("actions = %v, want no offer to enable scheduling on a card the node's runtime does not carry", card.SchedulingActions)
+		}
+		if len(card.SchedulingActions) != 0 {
+			t.Fatalf("actions = %v, want none on a card the node's runtime does not carry", card.SchedulingActions)
 		}
 		if !json.Valid(raw) {
 			t.Fatal("node detail is not JSON")
@@ -95,6 +98,25 @@ func TestACardItsRuntimeDoesNotCarrySaysWhyOnTheWire(t *testing.T) {
 		refusal, ok := wire.Items[0]["runtime_refusal"].(map[string]any)
 		if !ok || refusal["code"] != "runtime_unsupported" {
 			t.Fatalf("runtime_refusal = %#v, want the code on the wire", wire.Items[0]["runtime_refusal"])
+		}
+	})
+
+	t.Run("enabling is refused", func(t *testing.T) {
+		code, out := n.do(n.member, "PUT", "/api/v1/nodes/runtime/gpus/scheduling", `{"pcie_bdf":"0000:0f:00.0","scheduling":"schedulable"}`)
+		if code != 409 || out["code"] != proto.ErrorAcceleratorRuntimeUnsupported {
+			t.Fatalf("enable runtime-refused card = %d %v, want 409 %s", code, out, proto.ErrorAcceleratorRuntimeUnsupported)
+		}
+		params, _ := out["params"].(map[string]any)
+		if params["required_runtime"] != "docker" || params["runtime"] != "nerdctl" {
+			t.Fatalf("refusal params = %v, want the runtime requirement and actual runtime", params)
+		}
+		raw := n.memberGet("/api/v1/nodes/runtime")
+		var node dto.Node
+		if err := json.Unmarshal(raw, &node); err != nil {
+			t.Fatal(err)
+		}
+		if len(node.GPUs) != 1 || node.GPUs[0].SchedulingAllowed || node.GPUs[0].Schedulable {
+			t.Fatalf("refused enable changed the card: %+v", node.GPUs)
 		}
 	})
 }

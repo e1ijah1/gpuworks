@@ -68,6 +68,27 @@ func (p *MetaXProber) metaxCardNodes(bdf string) (string, []string, error) {
 	return render, managed, nil
 }
 
+// metaxCardDRMNodes collects the DRM nodes sysfs lists for one card without
+// verifying them. The grant calls it for cards it is not granting, so that a
+// bad card (an unreadable vendor file, a missing render node or a broken
+// /dev entry) only leaves its own paths out instead of refusing a healthy
+// card's grant. It returns nil when the card's sysfs directory is unreadable.
+func (p *MetaXProber) metaxCardDRMNodes(bdf string) []string {
+	base := "/sys/bus/pci/devices/" + accelerator.NormalizeBDF(bdf)
+	entries, err := p.listDir(base + "/drm")
+	if err != nil {
+		return nil
+	}
+	var managed []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if metaxRenderNode.MatchString(name) || metaxPrimaryNode.MatchString(name) {
+			managed = append(managed, filepath.Join(metaxDeviceDir, name))
+		}
+	}
+	return managed
+}
+
 // verifyDeviceNode checks that node is the character device sysfs names for
 // it: the same major and minor, and a character device on disk. A node that
 // is itself a symbolic link is refused, so that a grant cannot be pointed at

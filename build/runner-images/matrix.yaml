@@ -362,7 +362,9 @@ items:
     note: >-
       vLLM 0.30.0 on MACA 3.9.0 (the vendor's own vllm-metax release image), Linux amd64.
       The engine lives in the image's conda environment and the base's PATH does not list
-      /opt/conda/bin, so templates must use the absolute entrypoint /opt/conda/bin/vllm.
+      /opt/conda/bin, so the recipe puts it first in the image's PATH for the manifest writer,
+      the requires gate and verify.sh; templates keep using the absolute entrypoint
+      /opt/conda/bin/vllm.
       The image states no card selection environment of its own; the agent's grant writes
       MACA_VISIBLE_DEVICES and CUDA_VISIBLE_DEVICES. Validated on one MXC550 card
       (mx-smi/KMD 3.100.0, host MACA 3.8.5.14, 2026-12-12): Qwen3-0.6B answered a real chat
