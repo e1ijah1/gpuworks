@@ -10,14 +10,14 @@ import { gpuRuntimeRefusalText } from "../../components/GPUHealth";
 // judged it unusable; a card left to the platform shows nothing here (its
 // health tag already speaks). The GPU list shows it too: there it is the only
 // thing that says why a healthy card of this node's takes no work.
-export function CardSchedulingTag({ gpu }: { gpu: Pick<GPU, "scheduling_stopped" | "scheduling_allowed" | "scheduling_hold"> }) {
+export function CardSchedulingTag({ gpu }: { gpu: Pick<GPU, "scheduling_stopped" | "scheduling_allowed" | "scheduling_hold" | "runtime_refusal"> }) {
   const { t } = useTranslation("nodes");
   const { t: tCommon } = useTranslation("common");
   if (gpu.scheduling_stopped || gpu.scheduling_hold) {
     const hold = !gpu.scheduling_stopped && gpu.scheduling_hold ? gpu.scheduling_hold : undefined;
     return <Tag color="orange" title={hold && productMessageText(tCommon, hold)}>{t(hold ? "cardScheduling.heldTag" : "cardScheduling.stoppedTag")}</Tag>;
   }
-  if (gpu.scheduling_allowed) return <Tag color="blue">{t("cardScheduling.allowedTag")}</Tag>;
+  if (gpu.scheduling_allowed && !gpu.runtime_refusal) return <Tag color="blue">{t("cardScheduling.allowedTag")}</Tag>;
   return null;
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,6 +15,11 @@ import (
 
 // metaxDeviceDir holds the DRM nodes the driver publishes for each card.
 const metaxDeviceDir = "/dev/dri"
+
+// metaxDRMByPathDir holds the PCI-address aliases for the DRM nodes. A
+// workload can name either an alias or the whole directory, so the grant
+// manages the directory and every alias in it as well as the nodes themselves.
+const metaxDRMByPathDir = metaxDeviceDir + "/by-path"
 
 // metaxRenderNode and metaxPrimaryNode are the DRM nodes a MetaX card
 // publishes under /sys/bus/pci/devices/<bdf>/drm. Measured on an eight-card
@@ -66,6 +72,43 @@ func (p *MetaXProber) metaxCardNodes(bdf string) (string, []string, error) {
 		return "", nil, fmt.Errorf("no render node for this card")
 	}
 	return render, managed, nil
+}
+
+// metaxDRMPaths returns the DRM directories and by-path aliases whose
+// workload mappings the grant takes over. Alias collection is best effort:
+// a host without /dev/dri/by-path still grants the selected card, and the
+// directory entries themselves are still managed.
+func (p *MetaXProber) metaxDRMPaths() []string {
+	paths := []string{metaxDeviceDir, metaxDRMByPathDir}
+	entries, err := p.listDir(metaxDRMByPathDir)
+	if err != nil {
+		return paths
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		paths = append(paths, filepath.Join(metaxDRMByPathDir, name))
+	}
+	return paths
+}
+
+// metaxUniquePaths cleans, deduplicates and sorts managed device paths so
+// the grant's replacement list is deterministic across filesystems.
+func metaxUniquePaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		cleaned := filepath.Clean(path)
+		if cleaned == "." || seen[cleaned] {
+			continue
+		}
+		seen[cleaned] = true
+		out = append(out, cleaned)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // metaxCardDRMNodes collects the DRM nodes sysfs lists for one card without

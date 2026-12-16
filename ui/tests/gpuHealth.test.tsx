@@ -290,6 +290,18 @@ test("a healthy card its runtime does not carry explains the host refusal", asyn
   assert.ok(screen.getByText("已停止调度。"));
 });
 
+test("a runtime refusal without reported facts renders a dash", async () => {
+  wrap(<GPUHealthTag gpu={{
+    schedulable: false, health_status: "OK",
+    runtime_refusal: {
+      code: "runtime_unsupported",
+      params: { vendor: "MetaX", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+    },
+  }} />);
+  fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
+  await waitFor(() => assert.ok(screen.getByText("MetaX 需要 linux/amd64 · docker；此节点报告 —。")));
+});
+
 test("a card's own fault stays the summary when its host runtime also refuses it", async () => {
   wrap(<GPUHealthTag gpu={{
     schedulable: false, health_status: "Error", health_code: "MEMORY_REMAP_FAILED",

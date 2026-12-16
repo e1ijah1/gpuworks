@@ -53,6 +53,10 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 		return rejectedInjection(proto.RuntimeFailure{Code: code, Vendor: p.Vendor()}, reason)
 	}
 	actual := accelerator.HostRuntime{OS: runtime.GOOS, Arch: runtime.GOARCH, Driver: target.Name}
+	if p.platform != nil {
+		actual = p.platform()
+		actual.Driver = target.Name
+	}
 	if err := RuntimeRequirementError(p.Vendor(), actual); err != nil {
 		return rejectedInjection(err.Failure, err.Error())
 	}
@@ -60,6 +64,15 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 		return fail(proto.ErrorAcceleratorDeviceUnavailable, "MetaX grants one card at a time: the container device view is verified for a single card only")
 	}
 	index := indexes[0]
+	visible := ""
+	switch target.View {
+	case agentruntime.ViewGranted:
+		visible = "0"
+	case agentruntime.ViewHost:
+		visible = strconv.Itoa(index)
+	default:
+		return fail(proto.ErrorAcceleratorDeviceUnavailable, "MetaX injection requires a known runtime device view")
+	}
 	out, err := p.exec(context.Background(), "-L")
 	if err != nil {
 		return fail(proto.ErrorAcceleratorInventoryUnavailable, "cannot verify MetaX device inventory: mx-smi: "+err.Error())
@@ -76,12 +89,18 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 	if !ok {
 		return fail(proto.ErrorAcceleratorDeviceUnavailable, fmt.Sprintf("MetaX device %d is absent from the mx-smi inventory", index))
 	}
-	// A missing baseline means no successful probe has recorded this index yet
-	// (a grant before the first successful probe); the live inventory and
-	// device checks below are then the only identity check, as for Iluvatar.
-	// Once a probe has recorded the index, the launch must still see that
-	// card's UUID and PCI address.
-	if expected, had := p.seen.at(index); had && (expected.UUID != card.UUID || accelerator.NormalizeBDF(expected.PCIeBDF) != accelerator.NormalizeBDF(card.PCIeBDF)) {
+	// A launch is verified against the probe that admitted the card: without
+	// a published baseline, or with an index the probe never listed, the
+	// index may name a card the scheduler did not choose.
+	previous := p.seen.all()
+	if previous == nil {
+		return fail(proto.ErrorAcceleratorDeviceUnavailable, "MetaX injection requires a successful probe baseline")
+	}
+	expected, had := previous[index]
+	if !had {
+		return fail(proto.ErrorAcceleratorDeviceUnavailable, fmt.Sprintf("MetaX device %d is absent from the probe baseline", index))
+	}
+	if expected.UUID != card.UUID || accelerator.NormalizeBDF(expected.PCIeBDF) != accelerator.NormalizeBDF(card.PCIeBDF) {
 		return fail(proto.ErrorAcceleratorDeviceUnavailable, fmt.Sprintf("MetaX index %d changed from %s at %s to %s at %s since probe", index, expected.UUID, expected.PCIeBDF, card.UUID, card.PCIeBDF))
 	}
 	if !accelerator.CardHealthy(card.Ownership, card.HealthStatus) {
@@ -91,8 +110,9 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 	if err != nil {
 		return fail(proto.ErrorAcceleratorDeviceUnavailable, "cannot verify MetaX device nodes of "+card.PCIeBDF+": "+err.Error())
 	}
-	managed := make([]string, 0, 1+len(selectedNodes)+2*len(cards))
+	managed := make([]string, 0, 3+len(selectedNodes)+2*len(cards)+8)
 	managed = append(managed, metaxControlDevice)
+	managed = append(managed, p.metaxDRMPaths()...)
 	for _, listed := range cards {
 		if listed.Index == index {
 			managed = append(managed, selectedNodes...)
@@ -105,10 +125,6 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 	}
 	if err := p.requireCharDevice(metaxControlDevice); err != nil {
 		return fail(proto.ErrorAcceleratorDeviceUnavailable, "required MetaX control device is unavailable: "+metaxControlDevice+": "+err.Error())
-	}
-	visible := strconv.Itoa(index)
-	if target.View == agentruntime.ViewGranted {
-		visible = "0"
 	}
 	return RuntimeInjection{
 		ClearEnv: []string{metaxVisibleDevices, accelerator.EnvCUDAVisibleDevices},
@@ -124,7 +140,7 @@ func (p *MetaXProber) RuntimeInjectionForDriver(indexes []int, target agentrunti
 				{Path: metaxControlDevice, Access: agentruntime.DeviceAccessAll},
 				{Path: render, Access: agentruntime.DeviceAccessAll},
 			},
-			Replaces: agentruntime.Replaced{Devices: managed},
+			Replaces: agentruntime.Replaced{ToolkitRequest: true, Devices: metaxUniquePaths(managed)},
 		},
 	}
 }

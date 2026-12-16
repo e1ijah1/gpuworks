@@ -358,7 +358,9 @@ items:
     base_note: >-
       cr.metax-tech.com is the vendor's registry; the digest is the amd64 manifest of
       public-ai-release/maca/vllm-metax:0.30.0-maca.ai3.9.0.1010-torch2.10-py312-ubuntu24.04-amd64,
-      read 2026-12-12.
+      read 2026-12-12. The registry requires authentication (anonymous manifest requests
+      return HTTP 401, measured 2026-12-15): run `docker login cr.metax-tech.com` before
+      pulling or building the base.
     note: >-
       vLLM 0.30.0 on MACA 3.9.0 (the vendor's own vllm-metax release image), Linux amd64.
       The engine lives in the image's conda environment and the base's PATH does not list

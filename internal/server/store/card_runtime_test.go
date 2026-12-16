@@ -57,6 +57,30 @@ func TestACardTakesWorkOnlyOnARuntimeItsVendorCarries(t *testing.T) {
 	}
 }
 
+// A card this node does not own is not the runtime's refusal to explain:
+// ownership already keeps it out of capacity, so no runtime_refusal is
+// emitted for it.
+func TestCardRuntimeRefusalSkipsCardsThisNodeDoesNotOwn(t *testing.T) {
+	node := Node{OS: "linux", Arch: "amd64", RuntimeDriver: "nerdctl"}
+	for _, ownership := range []string{
+		accelerator.CardPassedThrough,
+		accelerator.CardWithoutDriver,
+		accelerator.CardHeldElsewhere,
+	} {
+		card := GPU{Index: 0, Vendor: "metax", Name: "MXC550", Ownership: ownership, HealthStatus: "OK"}
+		if refusal := node.CardRuntimeRefusal(card); refusal != nil {
+			t.Fatalf("ownership %q refusal = %+v, want none", ownership, refusal)
+		}
+		if node.CardTakesWork(card) {
+			t.Fatalf("ownership %q takes work, want no", ownership)
+		}
+	}
+	owned := GPU{Index: 0, Vendor: "metax", Name: "MXC550", HealthStatus: "OK"}
+	if refusal := node.CardRuntimeRefusal(owned); refusal == nil {
+		t.Fatal("owned card on a runtime that does not carry its vendor has no refusal")
+	}
+}
+
 // An operator's allow reaches the card's own facts, not the host's runtime
 // contract: planning refuses such a node whatever the card's state, so the
 // projection offers no work there and no action that could not place any.

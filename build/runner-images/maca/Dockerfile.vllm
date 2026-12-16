@@ -5,6 +5,8 @@
 # platform's self-description.
 #
 # The base is pinned by digest in matrix.yaml. Do not move it to a mutable tag.
+# cr.metax-tech.com requires authentication (anonymous pulls return HTTP 401):
+# run `docker login cr.metax-tech.com` before pulling or building the base.
 #
 # The engine lives in the base's conda environment, whose interpreter is
 # /opt/conda/bin/python, and the base's PATH does not list /opt/conda/bin: the

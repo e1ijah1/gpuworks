@@ -143,6 +143,19 @@ test("an operator's stop stays visible on a card its runtime also refuses", () =
   assert.equal(screen.queryByRole("button", { name: cs.resume }), null);
 });
 
+test("a runtime-refused card hides an operator's allowed tag", () => {
+  render(<I18nextProvider i18n={i18n}>
+    <CardSchedulingTag gpu={card({
+      scheduling_allowed: true,
+      runtime_refusal: {
+        code: "runtime_unsupported",
+        params: { vendor: "MetaX", os: "linux", arch: "amd64", runtime: "nerdctl", required_os: "linux", required_arch: "amd64", required_runtime: "docker" },
+      },
+    })} />
+  </I18nextProvider>);
+  assert.equal(screen.queryByText(cs.allowedTag), null);
+});
+
 test("explicit scheduling uses persistent enable/disable wording", async () => {
   show(card({ scheduling_allowed: true, scheduling_actions: ["stopped"] }));
   assert.ok(screen.getByText("Enabled by an administrator; remains enabled until disabled"));

@@ -87,7 +87,7 @@ export function gpuRuntimeRefusalText(t: TFunction, refusal?: ScheduleMessage): 
   const runtime = typeof params.runtime === "string" ? params.runtime : "";
   const actual = [os && arch ? `${os}/${arch}` : os || arch, runtime].filter(Boolean).join(" · ");
   const key = refusal.code === "runtime_unreported" ? "runtimeRefusal.unreported" : "runtimeRefusal.unsupported";
-  return t(key, { ns: "gpuHealth", ...params, required: hostRequirement(params), actual });
+  return t(key, { ns: "gpuHealth", ...params, required: hostRequirement(params), actual: actual || "—" });
 }
 
 export function gpuStateReason(t: TFunction, gpu: GPUHealthFacts & Partial<Pick<GPU, "index">>): string {

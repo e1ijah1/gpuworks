@@ -139,7 +139,7 @@ func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 		count  int
 		nodes  int
 		memory float64
-	}{{0, 1, 64}, {2, 1, 64}, {4, 1, 64}, {8, 1, 64}, {1, 2, 64}, {1, 32, 64}} {
+	}{{0, 1, 64}, {2, 1, 64}, {4, 1, 64}, {8, 1, 64}, {1, 2, 64}, {1, 1, 32}} {
 		rejected, err := placement.Resolve(context.Background(), spec.Placement.Resolver, placement.GPU{Count: tc.count, NNodes: tc.nodes, MinMemoryGiB: tc.memory, Vendor: accelerator.VendorMetaX})
 		if err != nil || rejected.Reason == "" {
 			t.Fatalf("accepted %d card(s) on %d node(s) of %g GiB: %+v %v", tc.count, tc.nodes, tc.memory, rejected, err)

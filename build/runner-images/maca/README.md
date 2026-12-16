@@ -13,7 +13,10 @@ The pinned base is `cr.metax-tech.com/public-ai-release/maca/vllm-metax` tag
 `0.30.0-maca.ai3.9.0.1010-torch2.10-py312-ubuntu24.04-amd64`: amd64 manifest
 `sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb`,
 config `sha256:02c5c0f75a150691b600967bcffae26cc19cbf481cc0e226611b23898e7436b5`
-(read 2026-12-12).
+(read 2026-12-12). The vendor registry does not serve anonymous pulls (a manifest
+request returned HTTP 401 on 2026-12-15): run `docker login cr.metax-tech.com`
+with a vendor account, or use a site mirror configured with credentials, before
+pulling or building the base.
 
 ## What the base's own configuration says (measured 2026-12-13)
 

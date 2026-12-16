@@ -49,6 +49,10 @@ type MetaXProber struct {
 	// means "/". A test sets it so the roster describes its fixture rather
 	// than whatever is in the machine running the test.
 	hostRoot string
+	// platform reports the host's OS and architecture; nil reads the
+	// process's runtime.GOOS/GOARCH. A test sets it so the runtime admission
+	// table does not depend on the machine running the test.
+	platform func() accelerator.HostRuntime
 	seen     cardBaseline
 }
 

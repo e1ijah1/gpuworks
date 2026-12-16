@@ -247,6 +247,9 @@ func (g GPU) CanTakeWork() bool {
 // (accelerator.RuntimeMismatchFor over the node's reported host), so a
 // projection of schedulable capacity and a refusal cannot disagree.
 func (n *Node) CardRuntimeRefusal(g GPU) *accelerator.RuntimeMismatch {
+	if !accelerator.CardUsable(g.Ownership) {
+		return nil
+	}
 	host := accelerator.HostRuntime{}
 	if n != nil {
 		host = accelerator.HostRuntime{OS: n.OS, Arch: n.Arch, Driver: n.RuntimeDriver}

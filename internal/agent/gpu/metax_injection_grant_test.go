@@ -3,6 +3,8 @@ package gpu
 import (
 	"context"
 	"os"
+	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ GPU#3  MXC550  0000:5a:00.0
         vram total                            : 67108864 KB
 `
 
-const metaxGrantVersion = "KMD Version: 3.100.0\nMACA Version: 3.8.5.14\n"
+const metaxGrantVersion = "KMD : 3.100.0\nMACA : 3.8.5.14\n"
 
 // metaxDev encodes a device number the way Linux does, so that a fixture node
 // carries the major and minor sysfs names for it.
@@ -46,11 +48,22 @@ type metaxFakeNode struct {
 	char         bool
 }
 
+func metaxFakeStat(major, minor uint64) any {
+	stat := &syscall.Stat_t{}
+	field := reflect.ValueOf(stat).Elem().FieldByName("Rdev")
+	if field.CanUint() {
+		field.SetUint(metaxDev(major, minor))
+	} else {
+		field.SetInt(int64(metaxDev(major, minor)))
+	}
+	return stat
+}
+
 func (n metaxFakeNode) Name() string       { return n.name }
 func (n metaxFakeNode) Size() int64        { return 0 }
 func (n metaxFakeNode) ModTime() time.Time { return time.Time{} }
 func (n metaxFakeNode) IsDir() bool        { return false }
-func (n metaxFakeNode) Sys() any           { return &syscall.Stat_t{Rdev: metaxDev(n.major, n.minor)} }
+func (n metaxFakeNode) Sys() any           { return metaxFakeStat(n.major, n.minor) }
 func (n metaxFakeNode) Mode() os.FileMode {
 	if n.char {
 		return os.ModeCharDevice | 0o660
@@ -85,6 +98,10 @@ func newMetaXGrantFixture() *metaxGrantFixture {
 		dirs: map[string][]os.DirEntry{
 			"/sys/bus/pci/devices/0000:0f:00.0/drm": {metaxFakeEntry{"card1"}, metaxFakeEntry{"renderD128"}},
 			"/sys/bus/pci/devices/0000:5a:00.0/drm": {metaxFakeEntry{"card4"}, metaxFakeEntry{"renderD131"}},
+			"/dev/dri/by-path": {
+				metaxFakeEntry{"pci-0000:0f:00.0-render"},
+				metaxFakeEntry{"pci-0000:5a:00.0-render"},
+			},
 		},
 		nodes: map[string]metaxFakeNode{
 			"/dev/dri/renderD128": {name: "renderD128", major: 226, minor: 128, char: true},
@@ -95,7 +112,7 @@ func newMetaXGrantFixture() *metaxGrantFixture {
 }
 
 func (f *metaxGrantFixture) prober() *MetaXProber {
-	return &MetaXProber{
+	p := &MetaXProber{
 		run: func(_ context.Context, args ...string) (string, error) {
 			switch {
 			case len(args) == 1 && args[0] == "-L":
@@ -108,6 +125,9 @@ func (f *metaxGrantFixture) prober() *MetaXProber {
 			return "", os.ErrInvalid
 		},
 		lookPath: func(string) (string, error) { return "/usr/bin/mx-smi", nil },
+		platform: func() accelerator.HostRuntime {
+			return accelerator.HostRuntime{OS: "linux", Arch: "amd64"}
+		},
 		readFile: func(path string) ([]byte, error) {
 			if value, ok := f.files[path]; ok {
 				return []byte(value), nil
@@ -127,6 +147,11 @@ func (f *metaxGrantFixture) prober() *MetaXProber {
 			return nil, os.ErrNotExist
 		},
 	}
+	// The fixture models a host after a successful probe; each grant is
+	// checked against the baseline the probe published.
+	cards, _ := validatedMetaXList(metaxGrantList)
+	p.seen.publish(cards)
+	return p
 }
 
 func metaxGrantedTarget() runtime.Target {
@@ -176,19 +201,78 @@ func TestMetaXGrantsTheSelectedCardOnly(t *testing.T) {
 	if len(got.Mounts) != 0 {
 		t.Fatalf("mounts = %+v, want none: the image carries its own MACA user space", got.Mounts)
 	}
+	if !got.Grant.Replaces.ToolkitRequest {
+		t.Fatal("grant does not replace the workload's own --gpus request")
+	}
 	// Every device node the driver publishes is replaced among the
 	// workload's own mappings, so that it cannot add another card's node.
 	replaced := map[string]bool{}
 	for _, path := range got.Grant.Replaces.Devices {
 		replaced[path] = true
 	}
-	for _, path := range []string{"/dev/mxcd", "/dev/dri/renderD128", "/dev/dri/renderD131", "/dev/dri/card1", "/dev/dri/card4"} {
+	for _, path := range []string{
+		"/dev/mxcd", "/dev/dri", "/dev/dri/by-path",
+		"/dev/dri/by-path/pci-0000:0f:00.0-render",
+		"/dev/dri/by-path/pci-0000:5a:00.0-render",
+		"/dev/dri/renderD128", "/dev/dri/renderD131", "/dev/dri/card1", "/dev/dri/card4",
+	} {
 		if !replaced[path] {
 			t.Fatalf("replaced = %v, want %s among them", got.Grant.Replaces.Devices, path)
 		}
 	}
 	if len(got.Grant.OffEnv) != 0 {
 		t.Fatalf("off values = %+v, want none: MetaX declares no device switch", got.Grant.OffEnv)
+	}
+}
+
+// The workload's own device mappings and toolkit request are removed before
+// the grant's devices are appended: a directory mount, a by-path alias, or
+// --gpus all must not expose the other cards.
+func TestMetaXGrantReplacesTheWholeDRMTree(t *testing.T) {
+	fixture := newMetaXGrantFixture()
+	got := fixture.prober().RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget())
+	if got.UnsupportedReason != "" {
+		t.Fatalf("refused: %s", got.UnsupportedReason)
+	}
+	spec := runtime.WorkloadSpec{
+		DockerArgs: []string{
+			"--gpus", "all",
+			"--device", "/dev/dri",
+			"--device=/dev/dri/by-path/pci-0000:5a:00.0-render:/dev/dri/renderD131",
+			"--device", "/dev/dri/renderD128:/dev/dri/renderD128:rwm",
+			"--device", "/dev/infiniband/uverbs0",
+			"--cap-add", "SYS_PTRACE",
+		},
+		Grant: got.Grant,
+	}
+	args := strings.Join(spec.OwnDockerArgs(), " ")
+	for _, gone := range []string{"--gpus", "/dev/dri ", "/dev/dri/", "renderD128"} {
+		if strings.Contains(args, gone) {
+			t.Fatalf("OwnDockerArgs = %q, still contains %q", args, gone)
+		}
+	}
+	for _, kept := range []string{"/dev/infiniband/uverbs0", "SYS_PTRACE"} {
+		if !strings.Contains(args, kept) {
+			t.Fatalf("OwnDockerArgs = %q, lost unrelated %q", args, kept)
+		}
+	}
+}
+
+// Missing by-path aliases do not block a healthy card: the directories are
+// still replaced, and the selected card's own nodes are still verified.
+func TestMetaXGrantWithoutByPathDirectory(t *testing.T) {
+	fixture := newMetaXGrantFixture()
+	delete(fixture.dirs, "/dev/dri/by-path")
+	got := fixture.prober().RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget())
+	if got.UnsupportedReason != "" {
+		t.Fatalf("refused without by-path directory: %s", got.UnsupportedReason)
+	}
+	replaced := map[string]bool{}
+	for _, path := range got.Grant.Replaces.Devices {
+		replaced[path] = true
+	}
+	if !replaced["/dev/dri"] || !replaced["/dev/dri/by-path"] {
+		t.Fatalf("replaced = %v, want both DRM directories", got.Grant.Replaces.Devices)
 	}
 }
 
@@ -385,6 +469,12 @@ GPU#3    MXC550      0000:5a:00.0   Available (UUID: GPU-00000000-0000-4000-8000
 			target:  runtime.Target{Name: "nerdctl", View: runtime.ViewGranted},
 			want:    proto.ErrorAcceleratorRuntimeUnsupported,
 		},
+		{
+			name:    "an unknown device view",
+			indexes: []int{3},
+			target:  runtime.Target{Name: "docker", View: runtime.ViewUnknown},
+			want:    proto.ErrorAcceleratorDeviceUnavailable,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newMetaXGrantFixture()
@@ -415,6 +505,20 @@ func TestMetaXGrantRefusesAnIndexThatChangedSinceProbe(t *testing.T) {
 GPU#0    MXC550      0000:0f:00.0   Available (UUID: GPU-00000000-0000-4000-8000-000000000001)
 GPU#3    MXC550      0000:5a:00.0   Available (UUID: GPU-00000000-0000-4000-8000-000000000005)
 `
+	metaxRefused(t, p.RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget()), proto.ErrorAcceleratorDeviceUnavailable)
+}
+
+// A grant requires a published probe baseline, and the chosen index must be
+// in it: an index the probe never listed may name a card the scheduler did
+// not choose.
+func TestMetaXGrantRequiresProbeBaseline(t *testing.T) {
+	fixture := newMetaXGrantFixture()
+	p := fixture.prober()
+	p.seen = cardBaseline{}
+	metaxRefused(t, p.RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget()), proto.ErrorAcceleratorDeviceUnavailable)
+
+	p = fixture.prober()
+	p.seen.publish([]proto.GPUInfo{{Index: 0, UUID: "GPU-00000000-0000-4000-8000-000000000001", PCIeBDF: "0000:0f:00.0"}})
 	metaxRefused(t, p.RuntimeInjectionForDriver([]int{3}, metaxGrantedTarget()), proto.ErrorAcceleratorDeviceUnavailable)
 }
 
