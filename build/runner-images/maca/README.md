@@ -55,6 +55,17 @@ data parallelism, PD, dGPU, sleep, and performance tuning. No numeric reference
 check (card logits against CPU logits) has been run for this backend; one belongs
 in the acceptance of the revision that gets listed in the catalog.
 
+## Build verification
+
+Built and passed `./verify.sh` on 2026-12-16 for
+`registry.zstack.ai/gpuworks/gpuworks-runner:maca3.9.0-vllm0.30.0-r1`
+(image id `sha256:d2951d69a1f4`, built from the pinned base whose config
+digest is `02c5c0f75a15`): `/opt/gpuworks/image.json` matched, the
+`engine` and `engine_import` gates passed inside the image, no patch
+leftovers appeared, and the config/history check found no inline credentials.
+The verification containers used host networking because the builder host's
+dockerd has no `docker0` bridge; the recipe itself needs no network.
+
 ## Publication contract
 
 1. Verify the pinned base's manifest and config digests before building, and keep
