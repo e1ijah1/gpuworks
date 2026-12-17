@@ -19,7 +19,7 @@ import (
 )
 
 // The reviewed MetaX release is owned by the package lock: the spec pins the
-// digest of the public vendor image, and the entrypoint is the interpreter's
+// digest of the public image, and the entrypoint is the interpreter's
 // own vllm. A second literal in this test goes stale when the image changes.
 func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..", "build", "inference-templates", "metax-mxc550", "catalog")

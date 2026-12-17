@@ -50,8 +50,8 @@ Measured 2026-12-12 on one MXC550 card (mx-smi/KMD 3.100.0, host MACA 3.8.5.14,
 Linux amd64, Docker): vLLM 0.30.0 on the Maca FLASH_ATTN backend served Qwen3-0.6B
 BF16 on a single card and answered a real `/v1/chat/completions` through the
 platform gateway; stopping the deployment left no container, process or device
-use. The importable package that pins this base by digest is
-`build/inference-templates/metax-mxc550/`.
+use. The importable package `build/inference-templates/metax-mxc550/` pins a
+public image by digest for the same single-card path.
 
 Not verified, and therefore not claimed: any card count above one, pipeline or
 data parallelism, PD, dGPU, sleep, and performance tuning. No numeric reference

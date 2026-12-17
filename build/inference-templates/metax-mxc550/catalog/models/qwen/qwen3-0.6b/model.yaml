@@ -20,7 +20,7 @@ specs:
   display_name_en: MXC550 · BF16 · 1 GPU
   scenario: balanced
   engine: vllm
-  image: cr.metax-tech.com/public-ai-release/maca/vllm-metax@sha256:326a0ba09611a39b4f342e54fc6dd3f4a8340038ca250ef89c3f12b4acbdadeb
+  image: harbor.baai.ac.cn/flagrelease-public/qwen4-35b-metax001-gems0.0-tree0.7.0-cxnone-plugin0.3.0-vllm0.32.0-sglangnone-sglangflnone-cp312-pt210-maca39-x64-3.8.1@sha256:ed38012129a7dd777d010e3eed647d2c83ed58792a31e807faea21c950d4616b
   weights:
     quantization: bf16
     sources:
