@@ -29,7 +29,10 @@ were checked file by file against the deployed snapshot (1 519 209 873 bytes).
 
 The profile states no card selection environment: which card a container gets is the
 agent's grant, which writes `MACA_VISIBLE_DEVICES` and `CUDA_VISIBLE_DEVICES` itself.
-It states no engine flags either, so the platform's own defaults apply.
+It carries the settings the 2026-12-17 public-image run used: `USE_FLAGGEMS=0` in the
+environment and `--trust-remote-code` plus `--enforce-eager` as engine flags. Eager
+mode disables CUDA graph capture; the default graph-capture path was not verified on
+this stack.
 
 ## Validation boundary
 
@@ -39,10 +42,10 @@ and the branded card name, the pinned weight revisions, the single-node single-c
 and the launch the platform assembles from it.
 
 On 2026-12-17 an eight-card MXC550 host (mx-smi/KMD 3.100.0, host MACA 3.8.5.14,
-Linux amd64, Docker) deployed the public image on GPU#3 (a non-zero card, with
-only `/dev/mxcd` and that card's render node mounted): vLLM 0.32.0 answered a
-real `/v1/chat/completions` through the GPUWorks gateway, and stopping and
-deleting the deployment left no container, process or device use. The single-card
+Linux amd64, Docker) deployed the public image with these profile settings on
+GPU#3 (a non-zero card, with only `/dev/mxcd` and that card's render node mounted):
+vLLM 0.32.0 answered a real `/v1/chat/completions` through the GPUWorks gateway,
+and stopping and deleting the deployment left no container, process or device use. The single-card
 grant was earlier validated on GPU#0 with the vendor's vLLM 0.30.0 image on
 2026-12-12. Only one card at a time was verified; multi-card, PD, dGPU and
 performance tuning are out of scope, and the resolver refuses any other card

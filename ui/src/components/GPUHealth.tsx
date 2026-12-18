@@ -315,7 +315,7 @@ export default function GPUHealthTag({ gpu }: { gpu: GPUHealthFacts }) {
       {hasDetail && (
         <Popover
           trigger={["hover", "click"]}
-          title={label}
+          title={gpuStateReason(t, gpu) || label}
           content={<GPUHealthDetail status={status} code={gpu.health_code} takesWork={gpu.schedulable} runtimeRefusal={gpu.runtime_refusal} evidence={evidence} guide={gpu.health_guide} />}
         >
           <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label={t("gpuHealth.detailsLabel")} />

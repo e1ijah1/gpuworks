@@ -286,7 +286,7 @@ test("a healthy card its runtime does not carry explains the host refusal", asyn
   }} />);
   assert.ok(screen.getByText("正常"));
   fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
-  await waitFor(() => assert.ok(screen.getByText("MetaX 需要 linux/amd64 · docker；此节点报告 linux/amd64 · nerdctl。")));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX 需要 linux/amd64 · docker；此节点报告 linux/amd64 · nerdctl。").length > 0));
   assert.ok(screen.getByText("已停止调度。"));
 });
 
@@ -299,7 +299,7 @@ test("a runtime refusal without reported facts renders a dash", async () => {
     },
   }} />);
   fireEvent.click(screen.getByRole("button", { name: "查看健康详情" }));
-  await waitFor(() => assert.ok(screen.getByText("MetaX 需要 linux/amd64 · docker；此节点报告 —。")));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX 需要 linux/amd64 · docker；此节点报告 —。").length > 0));
 });
 
 test("a card's own fault stays the summary when its host runtime also refuses it", async () => {

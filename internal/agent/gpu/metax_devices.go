@@ -74,22 +74,28 @@ func (p *MetaXProber) metaxCardNodes(bdf string) (string, []string, error) {
 	return render, managed, nil
 }
 
-// metaxDRMPaths returns the DRM directories and by-path aliases whose
-// workload mappings the grant takes over. Alias collection is best effort:
-// a host without /dev/dri/by-path still grants the selected card, and the
-// directory entries themselves are still managed.
+// metaxDRMPaths returns the DRM directories, the nodes under /dev/dri and the
+// by-path aliases whose workload mappings the grant takes over. Node and alias
+// collection is best effort: a host without /dev/dri/by-path still grants the
+// selected card, and the directories themselves are still managed.
 func (p *MetaXProber) metaxDRMPaths() []string {
 	paths := []string{metaxDeviceDir, metaxDRMByPathDir}
-	entries, err := p.listDir(metaxDRMByPathDir)
-	if err != nil {
-		return paths
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "" || name == "." || name == ".." {
-			continue
+	if entries, err := p.listDir(metaxDeviceDir); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if metaxRenderNode.MatchString(name) || metaxPrimaryNode.MatchString(name) {
+				paths = append(paths, filepath.Join(metaxDeviceDir, name))
+			}
 		}
-		paths = append(paths, filepath.Join(metaxDRMByPathDir, name))
+	}
+	if entries, err := p.listDir(metaxDRMByPathDir); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if name == "" || name == "." || name == ".." {
+				continue
+			}
+			paths = append(paths, filepath.Join(metaxDRMByPathDir, name))
+		}
 	}
 	return paths
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,9 @@ func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 			t.Fatalf("spec states %s, which the agent's grant owns", key)
 		}
 	}
+	if spec.Env["USE_FLAGGEMS"] != "0" {
+		t.Fatalf("env = %v, want USE_FLAGGEMS=0 from the public-image run", spec.Env)
+	}
 	if spec.API == nil || spec.API.HealthEndpoint != "/health" {
 		t.Fatalf("api = %+v, want a declared health endpoint", spec.API)
 	}
@@ -148,8 +152,8 @@ func TestImportableMetaXPackageMatchesImageLock(t *testing.T) {
 }
 
 // The launch the platform assembles from the package: the image's own vllm
-// serves the mounted model on one card, with no distributed degree, no
-// forced eager mode and no card selection key of its own.
+// serves the mounted model on one card, with no distributed degree, the
+// verified eager mode and no card selection key of its own.
 func TestMetaXPackageLaunchArguments(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..", "build", "inference-templates", "metax-mxc550", "catalog")
 	var packed bytes.Buffer
@@ -166,7 +170,7 @@ func TestMetaXPackageLaunchArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	materialized, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: spec.Engine, EngineVersion: "0.30.0", Raw: map[string]any{}, TemplateArgs: spec.Args,
+		Engine: spec.Engine, EngineVersion: "0.32.0", Raw: map[string]any{}, TemplateArgs: spec.Args,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,9 +192,14 @@ func TestMetaXPackageLaunchArguments(t *testing.T) {
 	if degree, ok := deploy.LaunchFlag(launch.Argv, "--tensor-parallel-size"); !ok || degree != "1" {
 		t.Fatalf("tensor-parallel-size = %q (%v), want 1", degree, ok)
 	}
-	for _, flag := range []string{"--nnodes", "--node-rank", "--pipeline-parallel-size", "--enforce-eager"} {
+	for _, flag := range []string{"--nnodes", "--node-rank", "--pipeline-parallel-size"} {
 		if _, present := deploy.LaunchFlag(launch.Argv, flag); present {
 			t.Fatalf("argv states %s, which this single-card profile does not use: %v", flag, launch.Argv)
+		}
+	}
+	for _, flag := range []string{"--trust-remote-code", "--enforce-eager"} {
+		if !slices.Contains(launch.Argv, flag) {
+			t.Fatalf("argv = %v, want %s from the verified public-image run", launch.Argv, flag)
 		}
 	}
 	if strings.Contains(strings.Join(launch.Argv, " "), "/opt/conda/bin/vllm") {

@@ -37,6 +37,11 @@ specs:
   entrypoint:
   - /opt/conda/bin/vllm
   - serve
+  args:
+  - --trust-remote-code
+  - --enforce-eager
+  env:
+    USE_FLAGGEMS: '0'
   placement:
     language: starlark
     resolver: |

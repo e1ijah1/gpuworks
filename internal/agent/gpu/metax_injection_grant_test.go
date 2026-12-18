@@ -98,6 +98,14 @@ func newMetaXGrantFixture() *metaxGrantFixture {
 		dirs: map[string][]os.DirEntry{
 			"/sys/bus/pci/devices/0000:0f:00.0/drm": {metaxFakeEntry{"card1"}, metaxFakeEntry{"renderD128"}},
 			"/sys/bus/pci/devices/0000:5a:00.0/drm": {metaxFakeEntry{"card4"}, metaxFakeEntry{"renderD131"}},
+			"/dev/dri": {
+				metaxFakeEntry{"card1"},
+				metaxFakeEntry{"renderD128"},
+				metaxFakeEntry{"card4"},
+				metaxFakeEntry{"renderD131"},
+				metaxFakeEntry{"card9"},
+				metaxFakeEntry{"renderD200"},
+			},
 			"/dev/dri/by-path": {
 				metaxFakeEntry{"pci-0000:0f:00.0-render"},
 				metaxFakeEntry{"pci-0000:5a:00.0-render"},
@@ -215,6 +223,7 @@ func TestMetaXGrantsTheSelectedCardOnly(t *testing.T) {
 		"/dev/dri/by-path/pci-0000:0f:00.0-render",
 		"/dev/dri/by-path/pci-0000:5a:00.0-render",
 		"/dev/dri/renderD128", "/dev/dri/renderD131", "/dev/dri/card1", "/dev/dri/card4",
+		"/dev/dri/renderD200", "/dev/dri/card9",
 	} {
 		if !replaced[path] {
 			t.Fatalf("replaced = %v, want %s among them", got.Grant.Replaces.Devices, path)

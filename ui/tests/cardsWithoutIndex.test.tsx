@@ -189,7 +189,7 @@ test("the GPU list shows a runtime-refused card's reason beside the verdict and 
   await waitFor(() => assert.equal(screen.getAllByRole("row").slice(1).length, 1));
   assert.equal(screen.queryByText("Scheduling enabled"), null, "a runtime-refused card does not show the allowed tag");
   fireEvent.click(screen.getByRole("button", { name: "Show health details" }));
-  await waitFor(() => assert.ok(screen.getByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.")));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.").length > 0));
 });
 
 test("the node GPU detail keeps the scheduling row visible when the runtime refuses the card", async () => {
@@ -206,7 +206,7 @@ test("the node GPU detail keeps the scheduling row visible when the runtime refu
   render(<I18nextProvider i18n={i18n}><MemoryRouter><NodeGpuTab node={node} onUpdated={() => {}} /></MemoryRouter></I18nextProvider>);
   await screen.findByText("MXC550");
   fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-  await waitFor(() => assert.ok(screen.getByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.")));
+  await waitFor(() => assert.ok(screen.getAllByText("MetaX requires linux/amd64 · docker; this node reports linux/amd64 · nerdctl.").length > 0));
   assert.equal(screen.queryByRole("button", { name: "Disable scheduling" }), null);
   assert.equal(screen.queryByRole("button", { name: "Enable scheduling" }), null);
 });

@@ -19,7 +19,9 @@ spec 使用直接入口 `/opt/conda/bin/vllm serve`；`image-lock.json` 记录�
 `d033240f3f8fbdda767f6c43ba6d856b6871eaa6`，两者都与实际部署的快照逐文件核对过（1 519 209 873 字节）。
 
 档位不声明任何选卡环境变量：容器拿到哪张卡由 agent 的授予决定，它自己写
-`MACA_VISIBLE_DEVICES` 与 `CUDA_VISIBLE_DEVICES`。档位也不声明引擎参数，沿用平台默认值。
+`MACA_VISIBLE_DEVICES` 与 `CUDA_VISIBLE_DEVICES`。档位携带 2026-12-17 公开镜像实测使用的配置：
+环境变量 `USE_FLAGGEMS=0`，引擎参数 `--trust-remote-code` 与 `--enforce-eager`（eager 模式关闭
+CUDA graph capture；该栈的默认图捕获路径未验证）。
 
 ## 验证边界
 
@@ -27,8 +29,8 @@ spec 使用直接入口 `/opt/conda/bin/vllm serve`；`image-lock.json` 记录�
 卡名谓词在上报名与带厂牌名上的一致结论、被固定的权重 revision、单节点单卡 resolver，以及平台据此组装出的启动命令。
 
 2026-12-17 在一台八卡 MXC550 主机（mx-smi/KMD 3.100.0、宿主 MACA 3.8.5.14、Linux amd64、Docker）上，
-用公开镜像在 GPU#3（非 0 号卡，容器只挂载 `/dev/mxcd` 与该卡的 render 节点）部署跑通：vLLM 0.32.0 经 GPUWorks
-网关回答了一次真实的 `/v1/chat/completions`，停止并删除部署后没有残留容器、进程或设备占用。单卡授卡此前
+用公开镜像并按档位的上述配置在 GPU#3（非 0 号卡，容器只挂载 `/dev/mxcd` 与该卡的 render 节点）部署跑通：
+vLLM 0.32.0 经 GPUWorks 网关回答了一次真实的 `/v1/chat/completions`，停止并删除部署后没有残留容器、进程或设备占用。单卡授卡此前
 （2026-12-12）已在 GPU#0 上用厂商 vLLM 0.30.0 镜像验证过。只验证了单卡；多卡、PD、dGPU 与性能调参不在范围，
 resolver 拒绝任何其他卡数或跨节点部署。
 
