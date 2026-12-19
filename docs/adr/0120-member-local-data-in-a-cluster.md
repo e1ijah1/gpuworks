@@ -1,6 +1,6 @@
 # ADR 0120: 控制面集群里只写在一个成员上的数据，按类别复制、转发或扇出读取
 
-日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804）；产品负责人决定 1 在控制台接口上的答复修订（2026-12-11，产品负责人决定，见文末修订（2026-12-11））；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，0103 的负责人已于 2026-12-09 确认）；决策 7.2 对内嵌目录包的例外见 [ADR 0151](0151-start-steps-in-a-cluster.md)
+日期：2026-12-04 · 状态：已接受（2026-12-05，GWKS-712；八个产品问题的决定见「产品负责人决定（2026-12-05）」）；补充决策 6.5（2026-12-09，GWKS-804，产品负责人决定）；补充决策 8「内存态读取」（2026-12-07 产品负责人决定，GWKS-831 已实施）；实施步骤 1、2 已实施（GWKS-796，取回路径评测分词器与批处理文件共用），步骤 3 与决策 1.6 的输出与错误文件已实施（GWKS-797），步骤 5 已实施（GWKS-797），步骤 6 里决策 4.2 的日志、指标与请求记录读取已实施（GWKS-797，实施细则见决策 4.2 的补充），步骤 8 已实施（2026-12-09，GWKS-804），步骤 10 已实施（GWKS-831）；产品负责人决定 1 在控制台接口上的答复修订（2026-12-11，产品负责人决定，见文末修订（2026-12-11））；决策 5 与步骤 7 本期以过渡代替，集群上拒绝插件的安装与升级（GWKS-804，见文末修订（2026-12-09）），完整方案见 GWKS-1019；其余步骤尚未实施。补充 [ADR 0095](0095-material-references-bind-through-publication.md) 决策 5：`batch-file`、`plugin-package` 自第一天起是待复制类别（见 0095 末尾的补充）。与 [ADR 0103](0103-metering-facts.md) 衔接：卡时与它的写出、周期与水位归 0103，本 ADR 不重复定义；补充 0103 决策 2：写出结果未知时按写出者行的 `last_flush_ms` 判断是否已提交（见 0103 末尾的补充，0103 的负责人已于 2026-12-09 确认）；决策 7.2 对内嵌目录包的例外见 [ADR 0151](0151-start-steps-in-a-cluster.md)
 
 ## 背景
 
@@ -14,6 +14,7 @@
 | 日志、指标与请求记录的历史 | 每个成员自己的 `logs.db`、`metrics.db`、`ux.db`、`stats.db` | 历史按「当时谁是 leader」分散在三个成员上，控制台只读当前 leader 的那一份，换主后历史断开 |
 | 插件包 | 安装到处理请求的成员的数据目录 | 新 leader 上没有装过的插件包（进程放在 leader 上已由 GWKS-705 完成） |
 | 写在 `server.yaml` 里的设置 | 更新通道与自动检查、用量上报、出站策略、监听地址 | 只写进当时 leader 所在成员的文件；换主后回到新 leader 自己文件里的值 |
+| 内存态读取（控制台事件流、拒绝环、卡健康片段、传输观察） | 当前 leader 进程内存（`bus`、`hub` 拒绝环与 peer 传输观察、`cardhealth` 节点最新快照） | 换主后新 leader 从空内存开始：SSE 断线重连，拒绝环、卡健康当前表格与 peer 传输观察没有换主之前的记录，但原先界面与 API 不说明起点，容易被误认为完整历史 |
 
 复制数据库里的设置，有几项被各成员读进进程内的副本、只在本进程写入时更新（数据保留、请求追踪导出、拉取源规则与代理），API key 的校验缓存也是这样。这一部分不在本 ADR 里，由 GWKS-712 的代码分支处理：其他成员每 5 秒重读一次。本 ADR 只处理上表的数据。
 
@@ -118,6 +119,7 @@
 3. 出站策略全集群一份，意味着每个成员都要能经同一个代理出网、内网放行名单对每个成员都成立（产品负责人决定 4）。
 4. 监听地址（`PUT /api/v1/server/listen`）与重启（`POST /api/v1/server/restart`）是按成员的，在集群上回 409 `SERVER_SETTING_PER_MEMBER`，参数给出应当使用的做法：监听地址在该成员的 `server.yaml` 里改、再按集群文档逐台重启成员（产品负责人决定 5）。
 5. **功能体验环境在集群上不提供**（补充，2026-12-09，GWKS-804；产品负责人 2026-12-09 决定）。体验环境是 server 旁边另起的进程和它自己的数据目录（`<数据目录>/experience`），在集群上只会起在处理请求的那个成员上，换主后设置卡片显示「已关闭」而进程仍在旧成员上运行，再开一次会在新 leader 上起第二套。它是单机演示用的，不复制、不随任期迁移：集群成员上 `GET /api/v1/experience`、`PUT /api/v1/experience/enabled`、`POST /api/v1/experience/reset`、`POST /api/v1/experience/password` 都回 409 `EXPERIENCE_CLUSTER_MEMBER`（`reason` 为 `cluster_member`），什么都不启动；设置页不显示这张卡片。单机行为不变。
+6. **登录策略（`auth`）与会话时长（`session_idle_timeout`、`session_max_lifetime`）在集群上进复制库**（补充，GWKS-1017）。它们决定同一用户在哪个成员上登录与续期，是业务策略而非成员本机事实：在集群上按决策 6.1 同样经 `replicated.Setting[T]` 存为 `auth_policy` 与 `session_policy` 两行设置，由 leader 用自己 `server.yaml` 初始化、各成员每 5 秒跟随、启动时与本机 `server.yaml` 不同记一行 Warn（只列键名），经 `PUT /api/v1/settings/auth_policy` 与 `PUT /api/v1/settings/session_policy` 保存一次全员生效；单机仍由 `server.yaml` 持有。`auth` 节当前只含登录策略字段（`local_password`、`external.provision`），不含主机本地文件路径；涉及本机文件（如 TLS 证书与私钥 `tls_cert_file`、`tls_key_file`）的键始终保留为按成员配置，不随 `auth_policy` 复制。`plugins` 与 `storage_denied_paths` 指向成员本机文件与目录，保持按成员配置。
 
 ### 7. 数据目录里的每个路径登记为一类，物料经类型化句柄写入
 
@@ -145,6 +147,25 @@
    - `initial-credentials`：本主机安装时打印的首个管理员密码，在别的主机上没有意义。
    - `plugins/`（含其下的索引）：集群上先不支持插件，安装与升级回 409 `PLUGIN_CLUSTER_UNSUPPORTED`，装有插件的数据目录不能建集群或加入（`CLUSTER_PLUGINS_INSTALLED`），见文末修订（2026-12-09）；完整设计见 GWKS-1019。
    - `experience/`：体验环境只随单机运行，集群上回 409 `EXPERIENCE_CLUSTER_MEMBER`（决策 6.5，GWKS-804）。
+
+### 8. 内存态读取不进复制库，换主后标明本任期起点；控制台事件流在 3 秒内重连
+
+前面七条处理写在成员磁盘上的数据；还有四类读取只存在于当前 leader 的进程内存里，换主后新 leader 从空内存开始（2026-12-07 产品负责人决定，GWKS-831）：
+
+1. **四类内存态读取都不进复制库，也不跨成员扇出。** 它们都是短暂的进程内状态或实时通知流，换主后会自行恢复（agent 重连后在下一个上报周期内补齐卡健康快照，被拒绝的 agent 会定期重试，进行中的 peer 中继绑定在旧 leader 的连接上，控制台事件流重连后会触发页面重新拉取权威状态）。写入复制库只会为瞬时观测增加 Raft 写事务与常驻内存。
+   - **控制台事件流**（`GET /api/v1/events`）：进程内 `bus.Bus` 推送的变更通知流。
+   - **拒绝环**（`GET /api/v1/agent/rejects`）：`hub` 内存里保留最近 64 条 agent 握手拒绝记录的环形缓冲。
+   - **卡健康片段**（`GET /api/v1/nodes/{uuid}/health-checks`）：`cardhealth` 内存里保存的节点各卡最新检查快照表格。（故障记录 `GET /api/v1/nodes/{uuid}/health-records` 存在复制库并在任期开始时经 `Tracker.Reload` 重载；单项详情 `GET /api/v1/nodes/{uuid}/health-checks/detail` 经 RPC 实时读 agent 内存；两者都不属于 server 内存态读取。）
+   - **传输观察**（`GET /api/v1/peer-transfers`）：`hub` 内存里记录的本进程 peer 传输活跃状态与累计计数。
+2. **线上响应带上本任期起点，单机省略。** 集群成员在任期（`leaderterm.Current`）运行期间记录本任期开始的 UTC 墙钟时刻；上述四个接口的响应由服务端统一带上 `since`（RFC3339 UTC）与 `since_reason: "leader_change"`：
+   - `GET /api/v1/events`：连接建立后的首帧 `event: node` 数据为 `{"reason":"connected","since":"...","since_reason":"leader_change"}`；
+   - `GET /api/v1/agent/rejects`、`GET /api/v1/nodes/{uuid}/health-checks`、`GET /api/v1/peer-transfers`：顶层响应对象带 `since` 与 `since_reason`。
+
+   单机部署没有集群任期与换主，服务端省略这两个字段，响应格式与原行为一致。
+3. **控制台不自行推断集群身份，按服务端字段标明起点。** 凡响应带 `since` 且 `since_reason` 为 `leader_change` 时，界面按本地时钟格式化为 `自 HH:MM（换主）起`（跨天含日期），明确告诉用户当前内容从这次换主开始、不假装完整历史：
+   - 控制台事件流在连接/重连获得新任期起点后提示实时更新起点（可按本次起点确认收起，下次换主再次提示）；
+   - 拒绝环提示、节点/卡健康检查标签页、peer 传输观测详情各自展示该起点标示。
+4. **控制台事件流在断开后 3 秒内重连到新 leader。** 共享 worker 的流客户端在连接断开或收到可重试的 `event: end` 后按 2 秒（带 0.8–1.0 抖动，≤ 2 s）重连，收到集群 503 拒绝时按 `Retry-After` 重连，无 `Retry-After` 的首次拒绝按 3 秒内重连；无共享 worker 时的原生 `EventSource` 回退路径同样在 3 秒内重连。服务端每 2 秒发送 `event: ping` 保活，4 秒无帧即由静默看门狗主动关闭并立即重连，避免地址切换后半开连接静默挂起。
 
 ## 不采用的方案
 
@@ -185,6 +206,7 @@
 7. 插件包复制（决策 5）。本期以过渡代替，见文末修订（2026-12-09）；完整方案在 GWKS-1019 重新设计。测试：经 A 安装插件，换主到 B，插件在 B 上可用且与安装的包摘要相同；旧 leader 上的插件进程已停（GWKS-705 的任期结束）；第三个成员缺包时不被关闭。
 8. `server.yaml` 设置进复制库与按成员设置的拒绝（决策 6）。测试：经 A 改出站策略，换主到 B 后 B 按新策略放行与拒绝；更新通道同样；集群上自动检查只提示不执行；`PUT /server/listen` 与 `POST /server/restart` 回 409 `SERVER_SETTING_PER_MEMBER`；单机上这两个接口不变。
 9. 数据目录登记表（决策 7）：登记表、`Materials.Put`、批处理文件改经它写入、备份与恢复的清单从登记表派生、物料清单扫描与接收方安装和消费方路径校验按登记表查类别、CompShare 主机密钥进物料清单、四个预算。测试：每个登记路径恰好一类且写明理由；每个物料路径是它类别的消费方路径、在备份里、由恢复放回；每个类别都写明接收方式；物料清单收录 `compshare-hostkeys.json`；达不到多数时 `Put` 不返回引用。
+10. 内存态读取起点标明与 SSE 重连（决策 8，GWKS-831）：`leaderterm.Current` 记录本任期开始时刻，集群成员在四个内存态读取接口下发 `since` 与 `since_reason: "leader_change"`（单机省略），控制台四个对应界面展示「自 HH:MM（换主）起」，事件流断开后 ≤ 3 秒重连到新 leader。测试：四个接口的单机省略与集群任期起点线上 JSON 契约用例、四个前端组件的中英文展示用例、SSE 断开 ≤ 3 秒重连用例。
 
 每一步都要有在 master 上失败的测试，三成员的用 dqlite 标签与真实辅助程序。真机上的「换主后成员本地数据」回归用例按本 ADR 的定义断言：批次续跑、分词器可用、诊断包可下载或写明所在成员、观测历史连续或标出缺口、插件在新 leader 上可用、设置不回退。
 
@@ -199,7 +221,7 @@
   - 批次行上的结果段列表（每段的摘要与长度）：没有现成的数据能说出一个批次的结果由哪些段组成。
   - 复制库里的汇总表：是 `stats.db` 服务质量、GPU 利用与调度活动各表的搬迁，表结构不变；新的是它们所在的位置。卡时不搬（ADR 0103 的 `card_time_hourly`）。
   - 设置键：更新通道、自动检查、用量上报、出站策略四项从 `server.yaml` 搬进 settings 表，各一个键。
-  - DTO 字段：诊断包列表的 `member`、`unavailable_members`，扇出读取响应的 `partial`、`unavailable_members` 与带成员位置的游标；它们描述的是读取时的事实，不持久化。
+  - DTO 字段：诊断包列表的 `member`、`unavailable_members`，扇出读取响应的 `partial`、`unavailable_members` 与带成员位置的游标，以及内存态读取响应（事件流首帧、拒绝环、卡健康快照、传输观察）的 `since`、`since_reason`；它们描述的是读取时的事实，不持久化。
   - 本成员 `stats.db` 里的「已导入」标记：只在本成员上，防止重启时重复导入。
 - 新增物料类别 `batch-file`、`plugin-package`，新增码 `BATCH_FILE_NOT_REPLICATED`、`BATCH_FILE_LOST`、`BATCH_FILE_MEMBER_UNAVAILABLE`（持有字节的成员都没有应答，可重试的 503，与无人持有的 `BATCH_FILE_LOST` 区分）、`MATERIAL_RECEIVER_FULL`、`BENCHMARK_TOKENIZER_NOT_ON_NODE`、`DIAGNOSTICS_BUNDLE_MEMBER_UNAVAILABLE`、`SERVER_SETTING_PER_MEMBER`、`EXPERIENCE_CLUSTER_MEMBER`（决策 6.5），批次状态原因 `results_replication_lagging`，各有 en/zh 文案。
 

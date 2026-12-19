@@ -221,11 +221,14 @@ func normalizeInstallServerURL(raw string) (string, error) {
 }
 
 func (a *apiHandlers) listRejects(w http.ResponseWriter, r *http.Request) {
-	if a.d.RecentRejects == nil {
-		writeJSON(w, http.StatusOK, dto.NewList[dto.AgentReject](nil))
-		return
+	var items []dto.AgentReject
+	if a.d.RecentRejects != nil {
+		items = a.d.RecentRejects()
 	}
-	writeJSON(w, http.StatusOK, dto.NewList(a.d.RecentRejects()))
+	writeJSON(w, http.StatusOK, dto.AgentRejectList{
+		List:        dto.NewList(items),
+		MemoryScope: a.memoryScope(),
+	})
 }
 
 func (a *apiHandlers) listUpgradeErrors(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +259,7 @@ func (a *apiHandlers) getNode(w http.ResponseWriter, r *http.Request) {
 	a.fillNodeUCXNetlinkHang(views)
 	a.fillNodeAgentServerURL(views)
 	a.fillNodeContainerResourceLimits(views)
+	a.fillNodeSleepOrderGen(views)
 	writeJSON(w, http.StatusOK, views[0])
 }
 

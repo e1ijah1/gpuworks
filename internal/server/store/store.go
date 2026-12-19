@@ -137,6 +137,7 @@ type storeState struct {
 	// is SQLite (runtime_backend.go).
 	backend                       RuntimeBackend
 	refreshTransportAuthorization func(context.Context) error
+	transportAdmissionsObserver   atomic.Pointer[func(ClusterIdentity, []ClusterAdmission)]
 	confirmTransportAuthorization transportAuthorizationConfirmation
 	grantClusterMembership        clusterMembershipGrant
 	confirmedMembership           atomic.Pointer[confirmedClusterMembership]
@@ -155,6 +156,10 @@ type storeState struct {
 	// nodeLeader is what the replicated database's own node says about its
 	// leader; nil on a store without one.
 	nodeLeader func() cluster.NodeLeader
+	// localLeadership is what the replicated database's own node says about
+	// whether it leads and how many leadership losses it has seen; nil on a
+	// store without one.
+	localLeadership func() cluster.LocalLeadership
 	// handoverNode is the replicated database's own node for a handover
 	// of the leadership; nil on a store without one.
 	handoverNode *cluster.HandoverNode
@@ -488,9 +493,19 @@ func (s *Store) RegenerateNodeToken(uuid string) (*Node, string, error) {
 
 // SetNodeState updates the connection state and last-seen time.
 func (s *Store) SetNodeState(uuid, state string) error {
-	now := time.Now().UTC()
+	return s.SetNodeStateAt(uuid, state, time.Now().UTC())
+}
+
+// SetNodeStateAt updates the connection state and last-seen time to at (or
+// time.Now().UTC() when zero).
+func (s *Store) SetNodeStateAt(uuid, state string, at time.Time) error {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
 	res := s.db.Model(&Node{}).Where("uuid = ?", uuid).
-		Updates(map[string]any{"state": state, "last_seen_at": now})
+		Updates(map[string]any{"state": state, "last_seen_at": at})
 	if res.Error != nil {
 		return res.Error
 	}

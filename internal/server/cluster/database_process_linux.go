@@ -96,8 +96,11 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		return dial(ctx, address)
 	}
 	// Ordinary requests follow the leader on any recorded member.
-	members := directoryMembers{dir: cfg.Dir, self: self}
-	normalDriver, err := driver.New(members, driver.WithDialFunc(dial))
+	members := directoryMembers{dir: cfg.Dir, self: self, seeds: append([]string(nil), cfg.Seeds...)}
+	normalLog := newRateLimitedDriverLogFunc("normal", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	localLog := newRateLimitedDriverLogFunc("local", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	leaderLog := newRateLimitedDriverLogFunc("leader", info.ID, info.Address, nil, dqliteDriverLogInterval, nil)
+	normalDriver, err := driver.New(members, driver.WithDialFunc(dial), driver.WithLogFunc(normalLog))
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +114,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	}
 	localDriver, err := driver.New(localSeeds, driver.WithDialFunc(func(ctx context.Context, address string) (net.Conn, error) {
 		return dialQuorumSQLSocket(ctx, address, localDial)
-	}))
+	}), driver.WithLogFunc(localLog))
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +127,10 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	}
 	normal := openTransactionSQL(normalConnector, true)
 	normal.SetMaxOpenConns(4)
+	// Pure reads use their own connection pool without writer admission so
+	// read-only requests never queue behind a stalled or saturated writer.
+	read := openTransactionSQL(normalConnector, false)
+	read.SetMaxOpenConns(8)
 	// The local-only scheduling pool deliberately has no writer admission.
 	local := openTransactionSQL(localConnector, false)
 	local.SetMaxOpenConns(1)
@@ -135,7 +142,7 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 	readiness.SetMaxOpenConns(2)
 	queryCtx, stopQuery := context.WithCancel(context.Background())
 	queried := make(chan struct{})
-	db := &Database{SQL: normal, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
+	db := &Database{SQL: normal, Read: read, Scheduling: local, Readiness: readiness, ID: info.ID, Address: info.Address, leadership: process.leadership, stop: func() error {
 		// A leader hands over before its process stops: the process
 		// itself only steps down when interrupted (GWKS-765).
 		handOverLeadership(info.ID, handoverBound(tier), func(ctx context.Context) (leadershipNode, error) {
@@ -157,11 +164,12 @@ func StartDatabase(ctx context.Context, cfg DatabaseConfig) (_ *Database, err er
 		if err != nil {
 			stopQuery()
 			<-queried
+			_ = read.Close()
 			_ = readiness.Close()
 		}
 	}()
 	openLeader := func(ctx context.Context) (*client.Client, error) {
-		return client.FindLeader(ctx, members, client.WithDialFunc(dial))
+		return client.FindLeader(ctx, members, client.WithDialFunc(dial), client.WithLogFunc(leaderLog))
 	}
 	db.leader = func(ctx context.Context) (Member, error) {
 		c, err := openLeader(ctx)

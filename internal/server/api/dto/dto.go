@@ -8,80 +8,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 )
 
-// GPUHealthField is one value the agent read from the vendor tool when it
-// judged the card, named as the tool names it. A field with no name is a
-// sentence from an agent that predates structured evidence.
-type GPUHealthField struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// GPUHealthGuide holds the vendor commands for a card's health finding: Probe
-// reproduces the evidence fields, Recheck is the vendor tool's readable view
-// of the same state, Actions are the recovery commands the tool itself names.
-type GPUHealthGuide struct {
-	Probe   string   `json:"probe"`
-	Recheck string   `json:"recheck,omitempty"`
-	Actions []string `json:"actions,omitempty"`
-}
-
-// GPU is the API view of a store.GPU.
-type GPU struct {
-	Index                 int                         `json:"index"`
-	UUID                  string                      `json:"uuid"`
-	Name                  string                      `json:"name"`
-	ComputeCapability     string                      `json:"compute_capability"`
-	ArchFamily            string                      `json:"arch_family"`
-	Vendor                string                      `json:"vendor,omitempty"`
-	ArchID                string                      `json:"arch_id,omitempty"`
-	MemoryTotalBytes      int64                       `json:"memory_total_bytes"`
-	MemoryCapacityKnown   bool                        `json:"memory_capacity_known"`
-	PowerLimitWatts       float64                     `json:"power_limit_watts,omitempty"`
-	PCIeBDF               string                      `json:"pcie_bdf,omitempty"`
-	NUMANode              int                         `json:"numa_node"`
-	PartitionCapabilities []proto.PartitionCapability `json:"partition_capabilities,omitempty"`
-	MIGEnabled            bool                        `json:"mig_enabled,omitempty"`
-	// Ownership is empty for a card this node may use, otherwise why not
-	// (accelerator.Card*): it is reported so an operator sees the hardware
-	// that is physically there.
-	Ownership string `json:"ownership,omitempty"`
-	// Schedulable is whether work may be placed on this card, as the
-	// server decided it. A client reads it rather than deriving its own
-	// rule from the fields that explain why.
-	Schedulable bool `json:"schedulable"`
-	// RuntimeRefusal is why the node's runtime does not carry this card,
-	// when that is what keeps it from taking work: the vendor lists no
-	// runtime the node reports (runtime_unsupported), or the node has
-	// reported none and the vendor needs a particular host
-	// (runtime_unreported). The card itself is healthy and no decision
-	// about the card changes this.
-	RuntimeRefusal *ScheduleReason `json:"runtime_refusal,omitempty"`
-	// ForeignProcesses are compute processes on this card that none of the
-	// platform's instances account for, so it is not offered for work
-	// while they run.
-	ForeignProcesses []proto.CardProcess `json:"foreign_processes,omitempty"`
-	// SchedulingStopped: an operator took the card out of scheduling; only
-	// they put it back. SchedulingAllowed: an operator enabled scheduling;
-	// it persists until disabled, regardless of time or reports.
-	// SchedulingActions are what an operator may do
-	// to it now (stopped, schedulable), decided by the server.
-	SchedulingStopped bool     `json:"scheduling_stopped,omitempty"`
-	SchedulingAllowed bool     `json:"scheduling_allowed,omitempty"`
-	SchedulingActions []string `json:"scheduling_actions,omitempty"`
-	// SchedulingHeldBy names the extension source that holds the card out
-	// of scheduling (a card holder); absent when none does. SchedulingHold
-	// says why, as a product message a client renders in its language,
-	// with Message as the English fallback. While it is held the card is
-	// not Schedulable and SchedulingActions never offers schedulable.
-	SchedulingHeldBy string           `json:"scheduling_held_by,omitempty"`
-	SchedulingHold   *ProductMessage  `json:"scheduling_hold,omitempty"`
-	HealthStatus     string           `json:"health_status,omitempty"`
-	HealthCode       string           `json:"health_code,omitempty"`
-	HealthMessage    string           `json:"health_message,omitempty"`
-	HealthEvidence   []GPUHealthField `json:"health_evidence,omitempty"`
-	HealthGuide      *GPUHealthGuide  `json:"health_guide,omitempty"`
-}
-
 // Node is the API view of a store.Node.
 type Node struct {
 	UUID string `json:"uuid"`
@@ -259,6 +185,10 @@ type Node struct {
 	// container CPU and memory limits (ADR 0121 decision 7), from its live
 	// session; set on the node detail only.
 	ContainerResourceLimits *NodeContainerResourceLimits `json:"container_resource_limits,omitempty"`
+	// SleepOrderGen says whether the node's agent echoes sleep/wake command
+	// generation numbers (proto.CapSleepOrderGen), from its live session; set
+	// on the node detail only.
+	SleepOrderGen *NodeSleepOrderGen `json:"sleep_order_gen,omitempty"`
 }
 
 // NodeContainerResourceLimits is whether a node can enforce container
@@ -345,6 +275,16 @@ type MemberAnswers struct {
 	// files. Under CLUSTER_MATERIAL_DIGESTS_STALE the member's proofs have
 	// no answer.
 	MaterialDigests *MemberMaterialDigests `json:"material_digests,omitempty"`
+	// MaterialReplicas reports canonical replica integrity findings on this
+	// member: active corruption of this source member's own canonical replica
+	// and the latest atomic repair of a corrupted canonical replica since
+	// process start. Absent when neither has occurred.
+	MaterialReplicas *MemberMaterialReplicas `json:"material_replicas,omitempty"`
+	// ProofRenewals reports candidate material-proof renewals that exceeded
+	// this member's storage-tier slow-renewal budget S since process start,
+	// with the latest slow renewal's stage breakdown (ADR 0109 decision 10).
+	// Absent when no renewal has exceeded S.
+	ProofRenewals *MemberProofRenewals `json:"proof_renewals,omitempty"`
 	// Materials is this member's visible data-tier material gaps (count and
 	// oldest missing duration per class) and trust-root files that kept
 	// changing for three consecutive passes (ADR 0148 decisions 3 and 6).

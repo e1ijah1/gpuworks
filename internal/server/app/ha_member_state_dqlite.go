@@ -72,6 +72,12 @@ type memberState struct {
 	// HEAD probe (ADR 0109 decision 10, amendment of 2026-12-12); nil while
 	// there is none.
 	materialDigests atomic.Pointer[materialdigest.Cache]
+	// materialReplicas tracks canonical replica repairs and runtime own-replica
+	// corruption verdicts for /api/v1/healthz.
+	materialReplicas materialReplicaHealth
+	// proofRenewals counts material-proof renewals that exceeded this tier's
+	// slow-renewal budget S and keeps the latest stage breakdown for /api/v1/healthz.
+	proofRenewals proofRenewalHealth
 	// lentMaterial is, on a business generation, the closed member's
 	// materialHolders and materialDigests, lent read-only (ADR 0066): the
 	// generation serves the closed member's material receiver, so it reads
@@ -95,6 +101,12 @@ type memberState struct {
 
 	closedBusinessMu sync.Mutex
 	closedBusiness   revocableBusiness
+	// singleMemberTrust enforces ADR 0148 decision 3 trust-root closure and
+	// automatic reopen on a single-member cluster runtime (including a seed
+	// freshly restored from backup); nil on standalone servers without
+	// enrollment and on closed multi-member runtimes (which use
+	// materialEligibility instead).
+	singleMemberTrust *singleMemberTrustClosure
 	// proofGrace keeps the installed generation through a proof that ran
 	// out with no verdict, refusing business and holding its controller
 	// stopped meanwhile (closed_business_grace.go). Each generation's

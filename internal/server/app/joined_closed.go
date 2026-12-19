@@ -48,8 +48,12 @@ func newWaitingJoinedApp(runtime *memberRuntime) (*App, error) {
 		return nil, err
 	}
 	if candidate, ok := session.(interface{ AwaitingMembershipProof() bool }); ok && candidate.AwaitingMembershipProof() {
-		if notice := joinedDatabaseListenNotice(cfg.DBPath + ".dqlite"); notice != "" {
-			log.Warn("joined database will not listen", "reason", notice)
+		dbPath := cfg.DBPath
+		if dbPath == "" && cfg.DataDir != "" {
+			dbPath = filepath.Join(cfg.DataDir, "gpuworks.db")
+		}
+		if notice := joinedDatabaseListenNotice(dbPath + ".dqlite"); notice != "" {
+			log.Info("joined database awaiting live spare membership proof before starting", "reason", notice)
 		}
 	}
 	a := newWaitingClosedMemberApp(runtime, session)
@@ -65,7 +69,7 @@ func (a *App) prepareClosedFactsListener(bundle *enrollmentBundle) error {
 	if strings.TrimSpace(bundle.info.ListenAddress) == "" || strings.TrimSpace(bundle.info.PublicURL) == "" {
 		return nil
 	}
-	server, err := newClosedFactsEnrollmentServer(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch())
+	server, err := newClosedFactsEnrollmentServerWithBuild(bundle, a.joinedRaft, a.cfg, a.log, a.businessHTTP.upgradeHold(), a.generationWatch(), a.memberBuildObservation)
 	if err != nil {
 		return err
 	}
@@ -107,6 +111,7 @@ func newWaitingClosedMemberApp(runtime *memberRuntime, session joinedRaftSession
 	if responder := runtime.ensureEntryProofResponder(gate, proxies); responder != nil {
 		gate.entryProof = responder
 	}
+	wireClusterUpgradeLaunchConfigNormalization(session)
 	return a
 }
 
@@ -185,6 +190,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	receiver.log = log
 	receiver.digests = newMaterialDigestCache(receiver, log)
+	receiver.repairs = &a.materialReplicas
 	if runtime, ok := a.ha.(*memberRuntime); ok {
 		receiver.holders.setClosure(runtime.materialHolderClosure)
 	}
@@ -207,7 +213,7 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 	}
 	if a.joinedRaft != nil {
 		materials := func() *enrollment.ClusterMemberMaterials { return a.memberMaterialsObservation(time.Now()) }
-		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials); err != nil {
+		if err := registerMemberObservation(router, bundle, a.joinedRaft, requests, a.heldAgentConnections, a.cfg, log, a.generationWatch(), materials, a.memberBuildObservation); err != nil {
 			return err
 		}
 	} else {
@@ -238,7 +244,10 @@ func (a *App) assembleClosedMemberMaterials(ctx context.Context, bundle *enrollm
 		return err
 	}
 	registerEnrollmentCatalog(router, bundle, st, catalogPackages)
-	registerEnrollmentTransportPolicy(router, bundle, st)
+	registerEnrollmentTransportPolicyWithGuard(router, bundle, st, func() bool {
+		watch := a.generationWatch()
+		return watch != nil && watch.Err() != nil
+	})
 	registerEnrollmentTransportAuthorization(router, bundle, st)
 	registerEnrollmentMembership(router, bundle, st)
 	memberSvc := clusterMembershipService(st, bundle)

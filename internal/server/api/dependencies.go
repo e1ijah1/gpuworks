@@ -95,8 +95,11 @@ type NodeStreams interface {
 	// agent.upgrade RPC (agent pulls /dl/) is used instead.
 	UpgradeAgent(nodeUUID, goos, arch string) (pushed bool, err error)
 	// DataLaneAttached reports whether a node's data lane is attached now.
-	// The storage-files streams need it and never wait for one.
 	DataLaneAttached(nodeUUID string) bool
+	// AwaitDataLane waits up to the hub's data-lane reattach budget (bounded
+	// by ctx) for nodeUUID to have a live session with an attached data lane.
+	// It never falls back to ctrl (ADR 0024).
+	AwaitDataLane(ctx context.Context, nodeUUID string) error
 	// UploadStorageFile sends body on a storage.upload stream (hdr names the
 	// storage, target, staging, size, extraction) and returns the agent's
 	// verdict. The stream is half-closed only when body ends cleanly; a body
@@ -296,6 +299,10 @@ type HealthHooks struct {
 	// MemberAnswers is what a control-plane cluster member says of itself on
 	// the authenticated /api/v1/healthz; nil on a server that is no member.
 	MemberAnswers func(context.Context) dto.MemberAnswers
+	// LeaderTermSince is when this control-plane cluster member's current
+	// leadership term began (zero outside a term, nil on a single server), for
+	// reads answered from process memory (ADR 0120 decision 8).
+	LeaderTermSince func() time.Time
 }
 
 // PeerSyncHooks groups explicitly sourced model/image operations

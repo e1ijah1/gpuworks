@@ -484,6 +484,7 @@ grep -rnE '\.(Readiness)?DB\(\)' internal cmd pkg scripts test --include='*.go' 
 （`RegisterNode` + `UpdateNodeStatus`，拓扑以 `nvidia-smi topo -m` 文本给出）。
 
 - 收紧（GWKS-781 后续，2026-12-06）：模式同时匹配 `.ReadinessDB()`。`(*store.Store).ReadinessDB()` 把 readyz 业务读所用的就绪连接池句柄（ADR 0109 决策 14）交给测试，与 `DB()` 一样只留给测试；预算仍为 0。
+- 收紧（GWKS-1029，2026-12-19）：模式同时匹配 `.ReadDB()`。`(*store.Store).ReadDB()` 把只读连接池句柄（SQLite WAL `mode=ro` 或复制库 `db.Read`）交给测试，与 `DB()`、`ReadinessDB()` 一样只留给测试；预算仍为 0。
 
 ### store_global_unique_account_keys（初值 3，2026-11-30；收紧到 0，2026-12-01）
 
@@ -671,9 +672,9 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `apikey_scope.go` `dropDeploymentGrants`（c）：删除部署的事务里删掉点名它的范围，并读出受影响 key 的前缀。
 - `auth.go` `ListAPIKeysAcrossTenants`（a）：监控按 id 取 key 的名字、启动提示看有没有可用的 key、用量分析的整台安装视图（`GET /api/v1/analytics/usage`）给 key 取名字；各 key 的用量（`GET /api/v1/analytics/key-usage`）只列调用方租户的 key（`TenantStore.ListAPIKeys`）。
 - `auth.go` `apiKeyByPrefix`（b）：网关按请求出示的前缀找没有吊销的 key，那时还不知道它的租户；找到之后按 key 的租户读属主（决策 4）。
-- `batch_file_digests.go` `BatchFileDigestsAcrossTenants`（a）：控制面集群成员的物料同步列出所有租户已记下摘要的批处理文件（ADR 0120 决策 1.2）。
 - `batch_file_digests.go` `BatchFilesWithoutDigest`（c）：持有字节的成员按本机磁盘上的文件 id 找出还没记摘要的存量文件行（ADR 0120 决策 1 的存量接管）。
 - `batch_file_digests.go` `TakeOverBatchFileDigest`（c）：同上，按 id 记下摘要，只有第一个成员写入。
+- `batches.go` `AppendBatchResultSegment`（c）：执行器按 id 为运行中的批处理追加已复制的部分结果段（ADR 0120 决策 1.4）；行经批处理所在租户的句柄写。
 - `batches.go` `BeginBatchFinalize`（c）：批处理执行器按 id 把运行中的批处理改为收尾。
 - `batches.go` `DeleteBatchOutputsBefore`（c）：保留期删除所有租户过期的结果文件行（决策 6）。
 - `batches.go` `FinishBatch`（c）：执行器按 id 结束批处理；结果文件经批处理所在租户的句柄写。
@@ -701,7 +702,6 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `bootstrap_api_key.go` `EnsureDefaultAPIKey`（c）：启动时整台安装没有任何 key 才建默认 key；默认 key 没有属主，经默认租户的句柄写。
 - `catalog_package_gc.go` `readCompleteCatalogPackageReferences`（c）：目录包回收在写屏障之后读所有租户的部署与实例引用的包。
 - `catalog_package_references.go` `ReferencedCatalogPackageDigests`（c）：目录包回收读所有部署与实例引用的包。
-- `catalog_package_references_complete.go` `CompleteCatalogPackageReferences`（c）：同上，完整清单。
 - `cross_tenant_credentials.go` `deleteSessionByHash`（b）：登出按出示的会话哈希删掉这一个会话。
 - `cross_tenant_credentials.go` `deleteSignInTicket`（b）：按哈希用掉一张登录票据（兑换与丢弃）。
 - `cross_tenant_credentials.go` `platformTokenByHash`（b）：按哈希找平台令牌，再在它的租户里读属主。
@@ -730,6 +730,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `deploy.go` `SetDeploymentRoutingPolicy`（c）：按 id 改路由策略；调用方按 id 读出了部署。
 - `deploy.go` `SetDeploymentTokenize`（c）：按 id 开关 tokenize；调用方按 id 读出了部署。
 - `deploy.go` `UpdateDeploymentLaunchConfig`（c）：启动时规范化部署的启动配置。
+- `deploy_launch_config.go` `UpdateDeploymentLaunchConfigsOnLeader`（c）：集群升级窗口或业务代际装配前在数据库 leader 上原子规范化所有部署的启动配置。
 - `deploy.go` `UpdateInstanceDesiredState`（c）：controller 按 uuid 改实例的目标状态。
 - `deploy.go` `addPhaseSummary`（c）：agent 上报写事件前读同一实例上一段的事件。
 - `deploy_request_writes.go` `SetDeploymentStateContext`（c）：按 id 改部署的目标状态，语句带调用方的 context（`deploy.go` 的 `SetDeploymentState` 是它不带请求的形式）；调用方按 id 读出了部署。
@@ -808,8 +809,12 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `list_joins.go` `RoutingInstances`（c）：网关路由表的实例快照，读所有租户的实例（决策 6）。
 - `list_joins.go` `recentScheduleEventsQuery`（c）：`RecentLatestScheduleEvents` 的语句，调度看板读窗口内的调度事件。
 - `managed_dir_groups.go` `ReleasedManagedDirGroups`（c）：托管目录回收读还在用的组。
-- `material_consumer_reads.go` `BenchmarkDetailRows`（c）：集群成员要持有的文件：读所有租户的负载点引用的明细文件。
-- `material_consumer_reads.go` `BenchmarkTokenizerRows`（c）：同上，所有租户的运行引用的 tokenizer。
+- `material_incremental_reads.go` `BatchFileRowsSince`（a）：控制面集群成员的物料同步按分页或水位列出所有租户已记下摘要的批处理文件（ADR 0120 决策 1.2、ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BatchResultSegmentRowsSince`（c）：集群成员要持有的文件：按分页或水位读所有租户运行中批处理的已复制结果段（ADR 0120 决策 1.4、ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BenchmarkDetailRowsSince`（c）：集群成员要持有的文件：按分页或水位读所有租户的负载点引用的明细文件（ADR 0148 决策 4）。
+- `material_incremental_reads.go` `BenchmarkTokenizerRowsSince`（c）：同上，所有租户的运行引用的 tokenizer。
+- `material_incremental_reads.go` `CatalogPackageRowsSince`（c）：同上，所有租户的部署与实例引用的目录包（ADR 0148 决策 4）。
+- `material_incremental_reads.go` `MaterialTableCounts`（c）：物料增量推导经索引统计各表引用行数，以识别删除与补填（ADR 0148 决策 4）。
 - `model_delete.go` `modelReferences`（c）：删除模型前读引用它的部署（决策 6、7）。
 - `model_eviction.go` `modelFilesInUse`（c）：淘汰模型文件前读在用它的实例。
 - `model_file_retract.go` `retractMissingModelFiles`（c）：agent 上报模型路径缺失后收回节点上实例读的模型文件。
@@ -842,6 +847,8 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `scheduling_activity.go` `LiveCardsOf`（c）：调度活动读部署活的卡。
 - `scheduling_activity.go` `instancePlacements`（c）：调度活动读实例所在的卡。
 - `scheduling_activity_replay.go` `LastEventID`（c）：调度活动回放读事件的最大 id。
+- `scheduling_activity_replay.go` `LastEventIDBefore`（c）：调度活动按天重算读该天结束时刻之前最大的事件 id（ADR 0120 决策 4.4）。
+- `scheduling_activity_replay.go` `OldestEventTime`（c）：调度活动按天重算读最早事件的时刻以跳过空的历史区间（ADR 0120 决策 4.4）。
 - `scheduling_activity_replay.go` `activityReplayQuery`（c）：调度活动回放读所有租户的调度事件。
 - `scheduling_activity_replay.go` `replayLiveRows`（c）：调度活动回放读所有活的实例。
 - `scheduling_history.go` `historyIDRange`（c）：调度历史（节点视图，fleet.read）把时间窗换成事件 id 区间。
@@ -850,6 +857,17 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `scheduling_history_nodes.go` `NodeUUIDsOfInstances`（c）：调度历史按实例找节点。
 - `sleep_held.go` `ReleaseSleepHolds`（c）：按部署解除保持的睡眠。
 - `slurm_cluster_delete.go` `SlurmClusterDeleteBlockers`（c）：删除 Slurm 集群前读它的节点上的部署。
+- `stats_import.go` `deleteQualityDailyDays`（c）：导入成员本地 `stats.db` 历史服务质量小时数据时，删除受影响日期已过期的 `quality_daily` 跨租户行以便 leader 重汇总（ADR 0120 决策 4.3）。
+- `stats_import.go` `deleteSchedDeploymentDailyDays`（c）：导入成员本地 `stats.db` 历史调度活动小时数据时，删除受影响日期已过期的 `sched_deployment_daily` 跨租户行以便 leader 重汇总（ADR 0120 决策 4.3）。
+- `stats_maintain.go` `EventRetentionCutoffHour`（c）：调度活动重放与历史重算读 `instance_events` 的最早保留时间以确定保留截止整点（ADR 0120 决策 4.4）。
+- `stats_maintain.go` `RetainStats`（c）：复制库长期统计的按年龄清扫，删除所有租户过期的服务质量与调度活动行（ADR 0120 决策 4.3、4.4）。
+- `stats_maintain.go` `deleteSchedDeploymentHours`（c）：调度活动整小时替换前删掉该小时旧的按部署行，随后按租户经句柄写回（ADR 0120 决策 4.4）。
+- `stats_maintain.go` `statsDayTenants`（c）：按天汇总前找出当天有服务质量或调度活动行的租户，随后逐个经租户句柄汇总（ADR 0120 决策 4.3）。
+- `stats_query.go` `EarliestStats`（c）：用量分析读整台安装最早保留的服务质量与调度活动时间（ADR 0120 决策 4.3）。
+- `stats_query.go` `QualityAcrossTenants`（a）：用量分析服务质量的整台安装视图（`GET /api/v1/analytics/quality`，ADR 0120 决策 4.3）。
+- `stats_query.go` `SchedulingDeploymentsAcrossTenants`（a）：调度活动按部署统计的整台安装视图（ADR 0120 决策 4.3）。
+- `stats_query.go` `StatsRowCounts`（c）：数据保留状态接口统计复制库里服务质量与调度活动的总行数（ADR 0120 决策 4.3）。
+- `stats_writes.go` `deploymentTenantsForStats`（c）：回填、本地 `stats.db` 导入与调度活动写入时按部署 id 读所属租户（含 `deleted_deployments`），随后经该租户的句柄写回（ADR 0120 决策 4.3）。
 - `storage.go` `deploymentsUsingStorage`（c）：存储在用：读保存到它的部署。
 - `storage_delete.go` `DeleteStorage`（c）：删除存储前读引用它的部署。
 - `storage_references.go` `StorageModelReferences`（c）：删除存储前读它上面的模型被哪些部署引用。
@@ -858,6 +876,7 @@ ADR 0099 第 3 步的基准测试一组（评测运行与它的负载点，2026-
 - `storage_update.go` `checkStorageReaderTargets`（c）：改存储的目标节点前读在用它的实例的节点。
 - `tenant_state.go` `deploymentTenantRefusalTx`（c）：启动部署与增加副本在写入的事务里按部署 id 读它的租户，停用的租户不开始新的工作（ADR 0100 决策 5）。
 - `tenant_store_batches.go` `BatchMetadataAcrossTenants`（c）：执行器读所有租户没结束的批处理时，按批处理 id 读它们的元数据。
+- `tenant_store_batches.go` `BatchResultSegmentsAcrossTenants`（c）：执行器读所有租户没结束的批处理时，按批处理 id 读它们已复制的结果段（ADR 0120 决策 1.4）。
 - `tenant_store_timeline.go` `DeploymentTimelineIn`（c）：`Store.DeploymentTimelineIn`：监控按部署 id 读它在所选时间范围内的时间线（`Store.DeploymentTimeline` 是不带窗口的同一读法）；接口经租户句柄的同名方法。
 - `tenant_store_timeline.go` `InstanceTimeline`（c）：`Store.InstanceTimeline`：AI 助手按实例 uuid 读时间线；接口经租户句柄的同名方法。
 - `tenant_store_timeline.go` `EventTargetsOfOtherTenants`（c）：租户的时间线里，事件让位给的部署（`for_deployment`）是不是别的租户的，按 id 读所有租户的部署与删掉的部署；是别的租户的就不点名（决策 7）。
@@ -1951,16 +1970,19 @@ grep -cE '^[[:space:]]+"[a-z_]+": +handoverGap\(' internal/server/app/leader_han
 
 ### leader_workers_on_member_store（初值 0，2026-12-09）
 
-意图：只在 leader 上的工作者建在任期视图的存储上（`App.termStore`，`store.WithTermContext`），它写复制库的调用随任期结束、在最终写入期限内完成或放弃，不会在另一成员的任期开始之后才落地（[ADR 0109](../docs/adr/0109-member-serving-state.md) 决策 2「任期交接」第 5 条，GWKS-914、GWKS-1005）。
+意图：只在 leader 上的工作者以及代表当前 leader 写业务状态的共享服务建在任期视图的存储上（`App.termStore`，`store.WithTermContext`），它们写复制库的调用随任期结束、在最终写入期限内完成或放弃，不会在另一成员的任期开始之后才落地（[ADR 0109](../docs/adr/0109-member-serving-state.md) 决策 2「任期交接」第 5 条，GWKS-914、GWKS-1005、GWKS-1022、GWKS-1221）。
 `TestEveryLeaderWorkerIsBuiltOnTheTermStore` 要求社区版每个只在 leader 上的工作者在 `internal/server/app/leader_term_store_test.go`
 的 `leaderWorkerStores` 里有一项：`termView()`，或 `memberStore("原因")`；应用直接运行的工作者（函数字面量或 `App` 的方法）声明了
 `termView()` 的，函数体里不能出现 `a.store`；插件的推送状态（`pluginsModule` 的 `term`）与调试会话的记录（`newDiagnostics` 的任期参数）
-在构建处检查。本预算数 `memberStore` 项，计数单位是**用成员存储的工作者**。工作者调用的共享服务（hub 的会话、云厂商服务、网关的路由表）
-自己的写入不在此列。
+在构建处检查。
+`TestEverySharedServiceWriteIsRegistered` 要求 `assembleBusiness` 与辅助构造里每个拿到存储或云厂商服务的共享服务与双用途组件都在 `internal/server/app/shared_service_store_test.go` 的 `sharedServiceStores` 里登记：写 leader 业务状态的走任期视图（`sharedTermView()`），写成员自身事实（`memberFact("原因")`）、API 一半（`apiMemberStore("原因")`）或只读（`readOnlyStore("原因")`）的走成员存储；任何把 leader 业务状态留在成员存储上的共享服务须登记为 `sharedMemberStore("原因")` 并计入本预算。
+本预算数两张表里的 `memberStore` / `sharedMemberStore` 项，计数单位是**用成员存储的 leader 工作者与 leader 态共享服务**。
 只在集群成员上、或只在有持有节点的模块时才注册的工作者不在测试应用的计划里，测试另从 `package app` 源码里的每个 `leaderterm.Leader` 调用读出它们（名字与交接都要是字面量），同样要有一项。
 
 ```sh
-grep -cE '^[[:space:]]+"[a-z_]+": +memberStore\(' internal/server/app/leader_term_store_test.go
+grep -hE '^[[:space:]]+"[a-zA-Z0-9_.]+": +(sharedM|m)emberStore\(' \
+  internal/server/app/leader_term_store_test.go \
+  internal/server/app/shared_service_store_test.go | grep -c .
 ```
 
 排除：无。按同一分类在改动前的主线上数是 3：`extension_plugins`（推送状态、它的节点读取与插件的读取都在 `m.st`）、

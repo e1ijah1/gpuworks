@@ -14,6 +14,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/accessaddress"
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/clustergeneration"
+	"gpuworks.ai/gpuworks/internal/server/enrollment"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
 	"gpuworks.ai/gpuworks/internal/server/materialdigest"
 	"gpuworks.ai/gpuworks/internal/server/requestdrain"
@@ -104,6 +105,31 @@ type memberRuntime struct {
 	// entryProof answers GET /api/v1/entry-proof for this member across its
 	// closed gate and every business generation (ADR 0153 decision 4).
 	entryProof *accessaddress.ProofResponder
+	// build and askBuild are test overrides for the member build reported over
+	// /_cluster/build and the peer query used before pre-business launch
+	// configuration normalization (ADR 0151 decision 6).
+	build    atomic.Pointer[string]
+	askBuild func(context.Context, store.ClusterTransportMember) (enrollment.ClusterBuildResponse, error)
+}
+
+func (r *memberRuntime) ownBuild() string {
+	if r != nil {
+		if p := r.build.Load(); p != nil {
+			return *p
+		}
+	}
+	return ""
+}
+
+func (r *memberRuntime) setBuild(b string) {
+	if r == nil {
+		return
+	}
+	if b == "" {
+		r.build.Store(nil)
+		return
+	}
+	r.build.Store(&b)
 }
 
 // startCertificateRenewal runs the member's certificate renewer on st until
@@ -198,6 +224,13 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 		if enrollment != nil && enrollment.materialReceiver != nil {
 			r.takeMaterialReceiver(a, enrollment.materialReceiver)
 		}
+		if r.bundle != nil {
+			// Enforce ADR 0148 decision 3 trust-root closure and auto-reopen
+			// in the single-member cluster runtime (GWKS-1160).
+			if err := a.installSingleMemberTrustClosure(); err != nil {
+				return err
+			}
+		}
 	}
 	if r.holdScheduling {
 		state := BeginDisasterRecovery()
@@ -214,19 +247,23 @@ func (r *memberRuntime) assemble(a *App, signer *auth.TokenSigner, catalog *pack
 // the closed member runs now, which may be replaced while the generation
 // serves.
 type memberMaterialPointers struct {
-	holders    *atomic.Pointer[materialHolders]
-	digests    *atomic.Pointer[materialdigest.Cache]
-	completion *materialCompletion
-	stability  *materialScanStability
+	holders       *atomic.Pointer[materialHolders]
+	digests       *atomic.Pointer[materialdigest.Cache]
+	completion    *materialCompletion
+	stability     *materialScanStability
+	replicas      *materialReplicaHealth
+	proofRenewals *proofRenewalHealth
 }
 
 // materialPointers are a's own pointers, to lend to its generations.
 func (a *App) materialPointers() memberMaterialPointers {
 	return memberMaterialPointers{
-		holders:    &a.materialHolders,
-		digests:    &a.materialDigests,
-		completion: &a.materialCompletion,
-		stability:  &a.materialStability,
+		holders:       &a.materialHolders,
+		digests:       &a.materialDigests,
+		completion:    &a.materialCompletion,
+		stability:     &a.materialStability,
+		replicas:      &a.materialReplicas,
+		proofRenewals: &a.proofRenewals,
 	}
 }
 
@@ -311,7 +348,7 @@ func (r *memberRuntime) handler(next http.Handler) http.Handler {
 		// route writes an ended session's node offline at the end, as a
 		// server that is no member does (ADR 0110 decision 12.1, GWKS-981).
 		if routed {
-			a.hub.SetReconnectGrace(memberReconnectGrace(r.forward))
+			a.hub.SetReconnectGrace(memberReconnectGrace(r.forward, a.store.DatabaseLocalLeadership))
 		}
 		r.forward.answers = a.memberAnswerer
 		r.forward.files = a.memberFileReceiver
@@ -408,8 +445,13 @@ func (r *memberRuntime) start(ctx context.Context, a *App, failed chan<- error) 
 		control.Go(func() { bf.Run(ctx) })
 	}
 	if a.store.TransportAuthorizationEnabled() {
+		a.store.SetTransportAdmissionsObserver(newPeerOriginsPersister(a.cfg.DataDir, a.log))
+		refresh := a.store.RefreshTransportAuthorization
+		if a.singleMemberTrust != nil {
+			refresh = a.closedTransportAuthorizationRefresh(refresh)
+		}
 		control.Go(func() {
-			runTransportAuthorization(ctx, a.store.RefreshTransportAuthorization, a.log, time.Second, 5*time.Second)
+			runTransportAuthorization(ctx, refresh, a.log, time.Second, 5*time.Second)
 		})
 	}
 	if a.enrollment != nil {
@@ -458,7 +500,10 @@ func (r *memberRuntime) afterClose(a *App) error {
 	if a.joinedRaft == nil {
 		return nil
 	}
-	return a.joinedRaft.Close()
+	if err := a.joinedRaft.Close(); err != nil {
+		return memberStopError(a.log, "stop_database_helper", "", "stop database helper", err)
+	}
+	return nil
 }
 
 // withdrawMember stops the member's business generation, material requests
@@ -469,7 +514,7 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 	err := a.stopClosedBusiness(businessCtx)
 	businessCancel()
 	if err != nil {
-		return err
+		return memberStopError(a.log, "withdraw_business_generation", a.closedBusinessDrainStep(), "withdraw joined business generation", err)
 	}
 	if a.enrollment != nil && a.enrollment.materialRequests != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -477,7 +522,7 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 		if err := a.enrollment.materialRequests.withdraw(ctx); err != nil {
 			// A forced listener close does not wait for a handler that ignores
 			// cancellation. Keep Store and its runtime lease for a later retry.
-			return err
+			return memberStopError(a.log, "withdraw_material_requests", "", "withdraw material requests", err)
 		}
 	}
 	a.materialEligibilityMu.Lock()
@@ -487,7 +532,10 @@ func (a *App) withdrawMember(timeout time.Duration) error {
 	defer cancel()
 	// A proof stuck in external I/O may outlive cancellation. Its Store and
 	// runtime lease stay owned by this App until a later Close drains it.
-	return a.stopClosedMaterialEligibility(ctx)
+	if err := a.stopClosedMaterialEligibility(ctx); err != nil {
+		return memberStopError(a.log, "withdraw_material_eligibility", "", "withdraw material eligibility", err)
+	}
+	return nil
 }
 
 // assembleBusinessGeneration builds one business generation on the closed
@@ -499,6 +547,9 @@ func (a *App) assembleBusinessGeneration(bundle *enrollmentBundle, holdSchedulin
 	}
 	member := closed.member
 	if err := checkStoredPluginState(a.store); err != nil {
+		return nil, err
+	}
+	if err := requireNormalizedLaunchConfigs(a.store); err != nil {
 		return nil, err
 	}
 	// The cluster's key, never a new one: a member that lost master.key must

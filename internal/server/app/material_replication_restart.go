@@ -50,11 +50,21 @@ func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInvent
 	if err != nil {
 		return err
 	}
-	if stability != nil {
-		differing, err := materialFilesDifferingFromPublication(dataDir, inventory, manifest)
-		if err != nil {
-			return err
+	differing, err := materialFilesDifferingFromPublication(dataDir, inventory, manifest)
+	if err != nil {
+		return err
+	}
+	tofuAppend, sshHostKeysMalformed, err := judgeSSHHostKeysTOFU(dataDir, replicaRoot, differing, manifest)
+	if err != nil {
+		return err
+	}
+	if tofuAppend {
+		if stability != nil {
+			stability.judge(nil)
 		}
+		return errMaterialSSHHostKeysTOFUAppend
+	}
+	if stability != nil {
 		if len(differing) > 0 {
 			stable, _ := stability.judge(differing)
 			if len(stable) == 0 {
@@ -63,6 +73,9 @@ func judgeOwnMaterialAgainstPublication(dataDir string, inventory MaterialInvent
 		} else {
 			stability.judge(nil)
 		}
+	}
+	if sshHostKeysMalformed {
+		return errMaterialSSHHostKeysMalformed
 	}
 	// Bytes the publication does not name have no canonical copy yet, as
 	// after an offline edit of this member's own files; that is the
@@ -162,6 +175,13 @@ var errMaterialInventoryUnpublished = errors.New("material inventory changed sin
 // from the publication; the full pass that follows republishes.
 var errMaterialRestartUnpublishedBytes = errors.New("material restart inventory differs from published bytes")
 
+// errMaterialRestartPointerChanged is the restart check's verdict when this
+// member's own published manifest pointer changed or disappeared between the
+// check's opening and closing reads (ADR 0095 decision 16). Only this member
+// publishes its own pointer and the restart check never publishes, so a change
+// under the check is a verdict rather than pending work.
+var errMaterialRestartPointerChanged = errors.New("material restart published pointer changed")
+
 // checkMaterialReplicationRestart restores scheduling observations only. It
 // never publishes material, installs consumers, or grants business readiness.
 // Public authorization/phase revisions and the full pointer detect intervening
@@ -214,7 +234,7 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 	if revision == 0 {
 		return result, errors.New("material restart membership differs from observation")
 	}
-	if !current.Equal(initial) {
+	if !sameMembersAsideFromRoles(current.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(current.Counted(), initial.Counted()) {
 		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, current.Authorized())
 	}
 	phase, err := st.ReadMaintenancePhase(ctx)
@@ -274,16 +294,33 @@ func checkMaterialReplicationRestartWithGrant(ctx context.Context, dataDir strin
 		return result, err
 	}
 	latest, err := st.MaterialManifestBySource(ctx, int64(sourceID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return result, errMaterialRestartPointerChanged
+	}
 	if err != nil {
 		return result, err
 	}
-	// Any change in membership, authorization revision, or roles interrupts
-	// the check so the next pass re-evaluates against the fresh voter set.
-	if finalRevision != revision || !finalGrant.Equal(initial) {
+	// Closing verdicts and member absence take precedence over pending changes
+	// so a concurrent membership or maintenance transition never hides them.
+	// The authorization revision is the membership snapshot's revision: a
+	// member claiming its admission advances it before the list shows the
+	// member. A change of database role alone leaves the member set unchanged
+	// (ADR 0095 decision 16, GWKS-1137, GWKS-1141).
+	membershipChanged := finalRevision != revision || !sameMembersAsideFromRoles(finalGrant.Authorized(), initial.Authorized()) || !sameCountedAsideFromRoles(finalGrant.Counted(), initial.Counted())
+	if membershipChanged && localMaterialMemberAbsent(sourceID, bundle.info.PublicURL, finalGrant.Authorized()) {
 		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
 	}
-	if finalPhase != phase || !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
-		return result, errors.New("material restart phase or pointer changed")
+	if !sameBootstrapMaterialPointers([]store.MaterialManifestRecord{pointer}, []store.MaterialManifestRecord{latest}) {
+		return result, errMaterialRestartPointerChanged
+	}
+	if membershipChanged {
+		return result, materialMembershipChangedDuring("restart check", sourceID, bundle.info.PublicURL, finalGrant.Authorized())
+	}
+	if finalPhase.Phase != store.MaintenanceServing {
+		return result, store.ErrMaintenanceNotServing
+	}
+	if finalPhase != phase {
+		return result, store.ErrMaintenancePhaseChanged
 	}
 	return pointer, nil
 }
@@ -295,6 +332,15 @@ func checkLocalRestartMaterial(ctx context.Context, dataDir string, st *store.St
 	}
 	raw, err := readReceivedMaterial(ctx, manifestPath, pointer.Digest, pointer.Bytes)
 	if err != nil {
+		if ctx.Err() == nil {
+			observeOwnCanonicalReplica(ctx, &ownCanonicalReplicaIssue{
+				Digest:        pointer.Digest,
+				Class:         "manifest",
+				Path:          "manifest",
+				Reason:        classifyCanonicalCopyFailure(manifestPath, pointer.Digest, pointer.Bytes),
+				ExpectedBytes: pointer.Bytes,
+			})
+		}
 		return err
 	}
 	manifest, err := parseMaterialManifest(raw, expected, receiver.memberID, pointer.SourceKey)
@@ -325,15 +371,20 @@ func checkLocalRestartMaterial(ctx context.Context, dataDir string, st *store.St
 	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
 		return err
 	}
-	for _, file := range copied {
-		if err := verifyReceivedMaterial(ctx, filepath.Join(receiver.root, file.SHA256[:2], file.SHA256), file.SHA256, file.Bytes); err != nil {
-			return err
+	if issue, err := verifyOwnCanonicalReplicaFiles(ctx, receiver.root, manifest); err != nil {
+		if issue != nil {
+			observeOwnCanonicalReplica(ctx, issue)
 		}
+		return err
 	}
 	if err := checkInstalledMaterialManifest(ctx, receiver, manifest); err != nil {
 		return err
 	}
-	return checkReceivedMaterialRows(ctx, st, receiver, digests)
+	if err := checkReceivedMaterialRows(ctx, st, receiver, digests); err != nil {
+		return err
+	}
+	observeOwnCanonicalReplica(ctx, nil)
+	return nil
 }
 
 // checkOwnPublishedMaterial judges a full pass's scan against the manifest
@@ -363,8 +414,18 @@ func checkOwnPublishedMaterial(ctx context.Context, dataDir string, st *store.St
 		return err
 	}
 	replicas := filepath.Join(root, "material-replicas")
-	raw, err := readReceivedMaterial(ctx, filepath.Join(replicas, pointer.Digest[:2], pointer.Digest), pointer.Digest, pointer.Bytes)
+	manifestPath := filepath.Join(replicas, pointer.Digest[:2], pointer.Digest)
+	raw, err := readReceivedMaterial(ctx, manifestPath, pointer.Digest, pointer.Bytes)
 	if err != nil {
+		if ctx.Err() == nil {
+			observeOwnCanonicalReplica(ctx, &ownCanonicalReplicaIssue{
+				Digest:        pointer.Digest,
+				Class:         "manifest",
+				Path:          "manifest",
+				Reason:        classifyCanonicalCopyFailure(manifestPath, pointer.Digest, pointer.Bytes),
+				ExpectedBytes: pointer.Bytes,
+			})
+		}
 		return fmt.Errorf("read own published material manifest: %w", err)
 	}
 	manifest, err := parseMaterialManifest(raw, expected, sourceID, sourceKey)
@@ -376,5 +437,15 @@ func checkOwnPublishedMaterial(ctx context.Context, dataDir string, st *store.St
 	if err != nil {
 		return err
 	}
-	return judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, replicas, expected, sourceID, sourceKey, stability)
+	if err := judgeOwnMaterialAgainstPublication(dataDir, inventory, manifest, raw, replicas, expected, sourceID, sourceKey, stability); err != nil {
+		return err
+	}
+	if issue, err := verifyOwnCanonicalReplicaFiles(ctx, replicas, manifest); err != nil {
+		if issue != nil {
+			observeOwnCanonicalReplica(ctx, issue)
+		}
+		return err
+	}
+	observeOwnCanonicalReplica(ctx, nil)
+	return nil
 }

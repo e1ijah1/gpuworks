@@ -29,7 +29,7 @@ func TestOpsStatsCountsACardItsRuntimeDoesNotCarryAsUnschedulable(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if err := ops.sampleGPUTime(now, time.Minute); err != nil {
+	if err := ops.sampleGPUTime(t.Context(), now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	_, capacity := ops.gpuTimes.Take()
